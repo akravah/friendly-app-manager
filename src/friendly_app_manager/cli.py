@@ -64,13 +64,24 @@ def _cmd_show(args) -> int:
     return 0
 
 
+def _resolve(inv: cache.Inventory, query: str, allow_partial: bool) -> list:
+    """An exact id, package or name wins; otherwise a search, which only counts if it finds exactly one."""
+    exact = [i for i in inv.items if i.id == query or i.package == query or i.name.lower() == query.lower()]
+    if exact or not allow_partial:
+        return exact
+    return search(inv.items, query)
+
+
 def _cmd_uninstall(args) -> int:
     inv = _load(False)
-    matches = [i for i in inv.items if i.id == args.id or i.package == args.id or i.name.lower() == args.id.lower()]
+    matches = _resolve(inv, args.id, allow_partial=not args.yes)  # with --yes nothing is guessed
     if len(matches) != 1:
-        print(f"{'No item' if not matches else 'Several items'} match {args.id!r}; use the exact id from `list --json`.", file=sys.stderr)
-        for m in matches:
-            print(f"  {m.id}", file=sys.stderr)
+        if not matches:
+            print(f"No item matches {args.id!r}.", file=sys.stderr)
+        else:
+            print(f"Several items match {args.id!r}; say which one (the exact name or id):", file=sys.stderr)
+            for m in matches[:15]:
+                print(f"  {m.name}  [{m.id}]", file=sys.stderr)
         return 1
     item = matches[0]
     print(f"Checking what uninstalling {item.name} would affect...")
