@@ -20,6 +20,7 @@ Knowledge about how Friendly App Manager works and why. Rules for keeping it are
 
 ## Decisions and limits
 - [Known limits](pages/known-limits.md): what is not supported or not verified.
+- [Packaging](pages/packaging.md): install.sh, the .deb and the Arch PKGBUILD, what was tested, gotchas.
 
 ## Raw sources
 - [2026-12-01 CI run of the distro checks](raw/2026-12-01-ci-distros-run-46697559157.txt)

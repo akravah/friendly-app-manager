@@ -1,0 +1,3 @@
+#!/bin/sh
+# Command-line tool, for system packages (.deb, Arch). The window and this tool need the system Python, which has the GTK bindings.
+exec /usr/bin/python3 -m friendly_app_manager "$@"

@@ -1,0 +1,29 @@
+# Maintainer: akravah <42753043+akravah@users.noreply.github.com>
+pkgname=friendly-app-manager
+pkgver=0.5.0
+pkgrel=1
+pkgdesc="See, search and uninstall everything installed on your computer: apps, tools, libraries, with their data"
+arch=('any')
+url="https://github.com/akravah/friendly-app-manager"
+license=('GPL-3.0-or-later')
+depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'polkit')
+optdepends=('flatpak: list and uninstall Flatpak apps'
+            'snapd: list and uninstall Snap apps')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP') # replaced with the real checksum for the AUR upload (see packaging/arch/README.md)
+
+package() {
+  cd "$pkgname-$pkgver"
+  local site
+  site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+  install -d "$pkgdir$site"
+  cp -r src/friendly_app_manager "$pkgdir$site/"
+  find "$pkgdir$site" -name __pycache__ -type d -prune -exec rm -rf {} +
+  install -Dm755 packaging/friendly-app-manager "$pkgdir/usr/bin/friendly-app-manager"
+  install -Dm755 packaging/friendly-app-manager-gui "$pkgdir/usr/bin/friendly-app-manager-gui"
+  sed 's|@BIN@/||' packaging/org.akravah.FriendlyAppManager.desktop \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/org.akravah.FriendlyAppManager.desktop"
+  install -Dm644 packaging/org.akravah.FriendlyAppManager.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.akravah.FriendlyAppManager.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

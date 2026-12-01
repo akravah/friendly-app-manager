@@ -5,7 +5,9 @@ no matter how it got there, with its size, its data, where it lives, and a safe 
 
 Built for people switching from Windows. Licensed GPL-3.0-or-later. Forks and contributions are welcome.
 
-![Apps list with Steam selected, showing its size, path and data](docs/screenshots/apps.png)
+![Searching for Steam, seeing its 13 GB of data, the uninstall plan, then libraries that apps need or nothing needs](docs/demo.gif)
+
+*Sample data, not a real machine. `scripts/make-demo.py` regenerates this.*
 
 > **Status: v0.5 (early).** Everything below works and is tested, but the password-protected uninstall steps
 > have had little real-world use so far. Try it on something you don't mind losing first, and read the plan it
@@ -38,6 +40,22 @@ Works on any Linux with Python 3.10+, GTK 4 and libadwaita. Supported package ma
 Flatpak, Snap, AppImage and manually installed apps work on every distribution. Other package managers
 (`apk`, `xbps`, `portage`, `nix`, …) are not supported yet; contributions are welcome.
 
+**Debian, Ubuntu, Mint and friends:** download the `.deb` from the [latest release](https://github.com/akravah/friendly-app-manager/releases/latest) and run
+
+```sh
+sudo apt install ./friendly-app-manager_*_all.deb      # pulls in the GTK bindings it needs
+```
+
+**Arch, Manjaro, EndeavourOS:** build the package from the [PKGBUILD](packaging/arch/PKGBUILD) (see [packaging/arch](packaging/arch/README.md)):
+
+```sh
+mkdir fam && cd fam
+curl -LO https://raw.githubusercontent.com/akravah/friendly-app-manager/main/packaging/arch/PKGBUILD
+makepkg -si
+```
+
+**Any other distribution, or just for you (no password, nothing outside your home folder):**
+
 ```sh
 # install the GTK bindings first if they are missing:
 sudo apt install python3-gi gir1.2-adw-1       # Debian, Ubuntu, Mint, ...
@@ -45,11 +63,12 @@ sudo dnf install python3-gobject libadwaita    # Fedora
 sudo pacman -S python-gobject libadwaita       # Arch
 git clone https://github.com/akravah/friendly-app-manager
 cd friendly-app-manager
-./install.sh                                    # for you only, no password; adds it to your applications menu
+./install.sh                                    # adds it to your applications menu
 ```
 
 Then open **Friendly App Manager** from your applications menu, or run `friendly-app-manager-gui`.
-Remove it again with `./install.sh --uninstall`.
+Remove the `./install.sh` copy again with `./install.sh --uninstall`; the `.deb` and Arch package with your normal package manager.
+The `.deb` (Debian 13, Ubuntu 24.04) and the Arch package were each installed and run in a clean container (scan, list, base system locked, window code loads).
 
 To run straight from the source folder:
 
@@ -140,7 +159,8 @@ are measured in the background after the window opens and remembered for the nex
 3. ✅ v0.3 uninstall for manually installed apps with confidence levels
 4. ✅ v0.4 install script, real app names, data and total size, partial uninstall
 5. ✅ v0.5 Fedora/RHEL/openSUSE (dnf, zypper) and Arch (pacman)
-6. Next: `.deb` / Flatpak / AppImage packaging, more package managers, manual installs without a menu entry, pip/npm/cargo
+6. ✅ `.deb` and Arch (`PKGBUILD`) packages, project wiki
+7. Next: AUR upload, rpm / AppImage packaging, more package managers, manual installs without a menu entry, pip/npm/cargo
 
 ## Contributing
 

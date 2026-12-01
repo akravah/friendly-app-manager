@@ -20,6 +20,12 @@ The window must run on the **system** Python, which ships the GTK bindings. The 
 user, checks the base system is locked, and really uninstalls a small package. Run it after touching a package-manager backend.
 Unit tests use real command output as fixtures (see `tests/test_rpm_pacman.py`); add yours the same way.
 
+## Packages and the demo
+
+- `scripts/build-deb.sh` builds `dist/friendly-app-manager_<version>_all.deb`. `packaging/arch/PKGBUILD` builds the Arch package.
+  Change the version in `pyproject.toml`, the `PKGBUILD` and the changelog together.
+- `PYTHONPATH=src /usr/bin/python3 scripts/make-demo.py` redraws `docs/demo.gif` from made-up sample data (it never scans your machine).
+
 ## The wiki
 
 `wiki/` holds what the code does not say: how each package manager really behaves, why a rule exists, what was tried and failed.

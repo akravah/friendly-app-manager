@@ -5,6 +5,9 @@
   Libraries and System tabs, "unused", and uninstall, as on Debian.
 - The delete-safety check now knows the rpm and pacman file databases, and refuses to delete anything if a database cannot be read.
 - `scripts/test-distros.sh` tests all of this against real distributions in Docker.
+- `.deb` package (`scripts/build-deb.sh`) and Arch `PKGBUILD` (`packaging/arch`), each tested in a clean container.
+- A project wiki in `wiki/` (how each package manager behaves and why the rules are what they are), with a lint check run by the tests.
+- `docs/demo.gif`, made by `scripts/make-demo.py` from sample data.
 
 ## 0.4.0
 - `install.sh`: installs a menu entry, icon and terminal commands for the current user, no password needed.

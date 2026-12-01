@@ -1,0 +1,3 @@
+#!/bin/sh
+# The window, for system packages (.deb, Arch).
+exec /usr/bin/python3 -m friendly_app_manager.gui "$@"

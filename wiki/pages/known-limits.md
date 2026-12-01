@@ -15,4 +15,5 @@ updated: 2026-12-01
 - **Untested off Debian:** the GTK window and the `pkexec` password prompt.
 - **No background service.** The list is cached and rescanned once per launch; this is a deliberate choice.
 - A snap such as `gzdoom` can have no launcher, so it has no friendly app name.
-- Not covered yet: pip, npm and cargo tools, manual installs without a menu entry, `.deb`/Flatpak/AppImage packaging of this app.
+- Not covered yet: pip, npm and cargo tools, manual installs without a menu entry, Flatpak/AppImage/rpm packaging of this app, and an AUR upload
+  (see [packaging](packaging.md)).
