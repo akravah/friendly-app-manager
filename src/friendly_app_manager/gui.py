@@ -1,0 +1,397 @@
+"""GTK4 + libadwaita front end.
+
+Run it with the system Python (it ships the GTK bindings):
+    PYTHONPATH=src /usr/bin/python3 -m friendly_app_manager.gui
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+from datetime import datetime
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
+
+from . import cache  # noqa: E402
+from .inventory import scan_all  # noqa: E402
+from .models import SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
+from .search import search  # noqa: E402
+
+APP_ID = "org.akravah.FriendlyAppManager"
+
+CSS = """
+.source-badge { padding: 1px 9px; border-radius: 99px; font-size: smaller;
+                background: alpha(currentColor, 0.10); }
+.badge-unused { background: alpha(@warning_color, 0.25); }
+"""
+
+FALLBACK_ICONS = {
+    "apps": "application-x-executable-symbolic",
+    "cli": "utilities-terminal-symbolic",
+    "libraries": "package-x-generic-symbolic",
+    "system": "preferences-system-symbolic",
+}
+
+TAB_NOTES = {
+    "libraries": "Building blocks that apps need to run. Most people can ignore this tab. "
+    "Items marked \"unused\" are not needed by anything.",
+    "system": "Your base system. It keeps the computer working, so it is read-only here.",
+}
+
+
+class ItemObj(GObject.Object):
+    def __init__(self, item: Item):
+        super().__init__()
+        self.item = item
+
+
+def set_icon(image: Gtk.Image, item: Item) -> None:
+    icon = item.icon
+    theme = Gtk.IconTheme.get_for_display(image.get_display())
+    if icon.startswith("/") and os.path.exists(icon):
+        image.set_from_file(icon)
+    elif icon and theme.has_icon(icon):
+        image.set_from_icon_name(icon)
+    else:
+        image.set_from_icon_name(FALLBACK_ICONS[item.tab])
+
+
+def make_factory(show_tab: bool) -> Gtk.SignalListItemFactory:
+    factory = Gtk.SignalListItemFactory()
+
+    def setup(_f, list_item):
+        box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        box.img = Gtk.Image(pixel_size=32)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
+        box.title = Gtk.Label(xalign=0, ellipsize=3)  # 3 = end
+        box.title.add_css_class("heading")
+        box.sub = Gtk.Label(xalign=0, ellipsize=3)
+        box.sub.add_css_class("dim-label")
+        box.sub.add_css_class("caption")
+        text.append(box.title)
+        text.append(box.sub)
+        box.unused = Gtk.Label(label="unused", valign=Gtk.Align.CENTER)
+        box.unused.add_css_class("source-badge")
+        box.unused.add_css_class("badge-unused")
+        box.badge = Gtk.Label(valign=Gtk.Align.CENTER)
+        box.badge.add_css_class("source-badge")
+        box.size = Gtk.Label(xalign=1, width_chars=9, valign=Gtk.Align.CENTER)
+        box.size.add_css_class("dim-label")
+        for w in (box.img, text, box.unused, box.badge, box.size):
+            box.append(w)
+        list_item.set_child(box)
+
+    def bind(_f, list_item):
+        item = list_item.get_item().item
+        box = list_item.get_child()
+        set_icon(box.img, item)
+        box.title.set_label(item.name)
+        sub = item.summary or item.package
+        box.sub.set_label(f"{TAB_TITLES[item.tab]} · {sub}" if show_tab else sub)
+        box.badge.set_label(SOURCE_LABELS[item.source])
+        box.size.set_label(human_size(item.size) if item.size else "")
+        box.unused.set_visible(item.unused)
+
+    factory.connect("setup", setup)
+    factory.connect("bind", bind)
+    return factory
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application):
+        super().__init__(application=app, title="Friendly App Manager", default_width=1180, default_height=760)
+        self.inv = cache.Inventory()
+        self.scanning = False
+        self.filter_tabs = set(TABS)
+        self.filter_sources = set(SOURCE_LABELS)
+        self.only_unused = False
+
+        self.stores = {t: Gio.ListStore.new(ItemObj) for t in TABS}
+        self.results_store = Gio.ListStore.new(ItemObj)
+
+        # ---- tabs
+        self.stack = Adw.ViewStack()
+        self.selections: dict[str, Gtk.SingleSelection] = {}
+        for tab in TABS:
+            self.stack.add_titled(self._tab_page(tab), tab, TAB_TITLES[tab])
+        self.pages = {t: self.stack.get_page(self.stack.get_child_by_name(t)) for t in TABS}
+        for tab, page in self.pages.items():
+            page.set_icon_name(FALLBACK_ICONS[tab])
+
+        # ---- search results (replaces the tabs while a query is active)
+        results_list = self._list_view(self.results_store, "results", show_tab=True)
+        self.results_empty = Adw.StatusPage(
+            icon_name="system-search-symbolic", title="Nothing found", description="Try fewer words, or widen the filters."
+        )
+        self.results_stack = Gtk.Stack()
+        self.results_stack.add_named(results_list, "list")
+        self.results_stack.add_named(self.results_empty, "empty")
+
+        self.main_stack = Gtk.Stack()
+        self.main_stack.add_named(self.stack, "browse")
+        self.main_stack.add_named(self.results_stack, "results")
+
+        # ---- details pane
+        self.details_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        details_scroll = Gtk.ScrolledWindow(child=self.details_box, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.split = Adw.OverlaySplitView(content=self.main_stack, sidebar=details_scroll)
+        self.split.set_sidebar_position(Gtk.PackType.END)
+        self.split.set_min_sidebar_width(320)
+        self.split.set_max_sidebar_width(420)
+        self.split.set_show_sidebar(False)
+
+        # ---- header, search, status
+        self.switcher = Adw.ViewSwitcher(policy=Adw.ViewSwitcherPolicy.WIDE, stack=self.stack)
+        header = Adw.HeaderBar(title_widget=self.switcher)
+        self.refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Scan again")
+        self.refresh_btn.connect("clicked", lambda *_: self.start_scan())
+        self.spinner = Gtk.Spinner()
+        header.pack_start(self.refresh_btn)
+        header.pack_start(self.spinner)
+
+        self.entry = Gtk.SearchEntry(hexpand=True, placeholder_text="Search everything installed…")
+        self.entry.connect("search-changed", lambda *_: self.run_search())
+        filters = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text="Choose where to search", popover=self._filter_popover())
+        bar = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+        bar.append(self.entry)
+        bar.append(filters)
+
+        self.status = Gtk.Label(xalign=0, margin_start=12, margin_top=4, margin_bottom=4)
+        self.status.add_css_class("dim-label")
+        self.status.add_css_class("caption")
+
+        view = Adw.ToolbarView(content=self.split)
+        view.add_top_bar(header)
+        view.add_top_bar(bar)
+        view.add_bottom_bar(self.status)
+        self.set_content(view)
+
+        # Ctrl+F or just typing jumps to search
+        self.entry.set_key_capture_widget(self)
+
+    # ---------- building blocks
+    def _list_view(self, store, name: str, show_tab: bool = False) -> Gtk.ScrolledWindow:
+        selection = Gtk.SingleSelection(model=store, autoselect=False, can_unselect=True)
+        selection.set_selected(Gtk.INVALID_LIST_POSITION)
+        selection.connect("notify::selected", self._on_selected, selection)
+        self.selections[name] = selection
+        view = Gtk.ListView(model=selection, factory=make_factory(show_tab))
+        view.add_css_class("rich-list")
+        return Gtk.ScrolledWindow(child=view, vexpand=True, hexpand=True)
+
+    def _tab_page(self, tab: str) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        if tab in TAB_NOTES:
+            page.append(Adw.Banner(title=TAB_NOTES[tab], revealed=True))
+        page.append(self._list_view(self.stores[tab], tab))
+        return page
+
+    def _filter_popover(self) -> Gtk.Popover:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
+
+        def heading(text):
+            label = Gtk.Label(label=text, xalign=0, margin_top=6)
+            label.add_css_class("heading")
+            box.append(label)
+
+        def check(label, active, on_toggle):
+            btn = Gtk.CheckButton(label=label, active=active)
+            btn.connect("toggled", lambda b: (on_toggle(b.get_active()), self.run_search()))
+            box.append(btn)
+
+        def toggle(collection, key):
+            def inner(active):
+                (collection.add if active else collection.discard)(key)
+            return inner
+
+        heading("Search in")
+        for tab in TABS:
+            check(TAB_TITLES[tab], True, toggle(self.filter_tabs, tab))
+        heading("Installed with")
+        for source, label in SOURCE_LABELS.items():
+            check(label, True, toggle(self.filter_sources, source))
+        heading("Only")
+        check("Things nothing needs (unused)", False, lambda a: setattr(self, "only_unused", a))
+        return Gtk.Popover(child=box)
+
+    # ---------- data
+    def start_scan(self) -> None:
+        if self.scanning:
+            return
+        self.scanning = True
+        self.refresh_btn.set_sensitive(False)
+        self.spinner.start()
+        self.status.set_label("Scanning…")
+
+        def work():
+            try:
+                inv = scan_all()
+                cache.save(inv)
+            except Exception as exc:  # noqa: BLE001 - shown to the user, not swallowed
+                GLib.idle_add(self._scan_failed, str(exc))
+                return
+            GLib.idle_add(self._scan_done, inv)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _scan_done(self, inv: cache.Inventory) -> None:
+        self.scanning = False
+        self.spinner.stop()
+        self.refresh_btn.set_sensitive(True)
+        self.populate(inv)
+
+    def _scan_failed(self, message: str) -> None:
+        self.scanning = False
+        self.spinner.stop()
+        self.refresh_btn.set_sensitive(True)
+        self.status.set_label(f"Scan failed: {message}")
+
+    def populate(self, inv: cache.Inventory) -> None:
+        self.inv = inv
+        by_tab: dict[str, list[Item]] = {t: [] for t in TABS}
+        for item in sorted(inv.items, key=lambda i: i.name.lower()):
+            by_tab[item.tab].append(item)
+        for tab in TABS:
+            store = self.stores[tab]
+            store.splice(0, store.get_n_items(), [ItemObj(i) for i in by_tab[tab]])
+            self.pages[tab].set_title(f"{TAB_TITLES[tab]} ({len(by_tab[tab])})")
+        try:
+            when = datetime.fromisoformat(inv.scanned_at).strftime("%H:%M")
+        except ValueError:
+            when = "unknown time"
+        self.status.set_label(f"{len(inv.items):,} items · last scanned {when}")
+        self.run_search()
+
+    def run_search(self) -> None:
+        query = self.entry.get_text().strip()
+        narrowed = len(self.filter_tabs) < len(TABS) or len(self.filter_sources) < len(SOURCE_LABELS) or self.only_unused
+        if not query and not narrowed:
+            self.main_stack.set_visible_child_name("browse")
+            self.switcher.set_sensitive(True)
+            return
+        pool = [i for i in self.inv.items if i.unused] if self.only_unused else self.inv.items
+        results = search(pool, query, self.filter_tabs, self.filter_sources)
+        self.results_store.splice(0, self.results_store.get_n_items(), [ItemObj(i) for i in results[:2000]])
+        self.results_stack.set_visible_child_name("list" if results else "empty")
+        self.main_stack.set_visible_child_name("results")
+        self.switcher.set_sensitive(False)
+        shown = f"showing first 2,000 of {len(results):,}" if len(results) > 2000 else f"{len(results):,} found"
+        self.status.set_label(f"{shown} · searching {', '.join(TAB_TITLES[t] for t in TABS if t in self.filter_tabs) or 'nothing'}")
+
+    # ---------- details
+    def _on_selected(self, selection, _pspec, _same) -> None:
+        obj = selection.get_selected_item()
+        if obj is None:
+            return
+        self.show_details(obj.item)
+
+    def show_details(self, item: Item) -> None:
+        box = self.details_box
+        while (child := box.get_first_child()) is not None:
+            box.remove(child)
+
+        icon = Gtk.Image(pixel_size=64, margin_top=6)
+        set_icon(icon, item)
+        title = Gtk.Label(label=item.name, wrap=True, justify=Gtk.Justification.CENTER)
+        title.add_css_class("title-2")
+        summary = Gtk.Label(label=item.summary, wrap=True, justify=Gtk.Justification.CENTER, visible=bool(item.summary))
+        summary.add_css_class("dim-label")
+        for w in (icon, title, summary):
+            box.append(w)
+
+        group = Adw.PreferencesGroup()
+
+        def row(name, value, copy=False):
+            r = Adw.ActionRow(title=name, subtitle=value, subtitle_lines=0, subtitle_selectable=True)
+            r.set_use_markup(False)
+            r.add_css_class("property")
+            group.add(r)
+
+        row("Installed with", SOURCE_LABELS[item.source])
+        if item.version:
+            row("Version", item.version)
+        row("Size", human_size(item.size))
+        if item.location:
+            row("Location", item.location)
+        elif item.source == "apt":
+            row("Location", "Managed by the system package manager")
+        if item.package and item.package != item.name:
+            row("Technical name", item.package)
+        if item.desktop_file:
+            row("Menu entry", item.desktop_file)
+        if item.used_by:
+            names = item.used_by
+            text = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+            row("Needed by", text)
+        elif item.tab in ("libraries", "cli") and item.source == "apt":
+            row("Needed by", "No installed app needs this directly")
+        if item.unused:
+            row("Status", "Nothing needs this. It will be safe to remove once removal is added.")
+        if item.source == "manual":
+            row("Heads-up", "Installed by hand, so there is no official list of its files. "
+                "When removal is added we will show our best guess and ask before deleting.")
+        box.append(group)
+
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=6)
+        if item.location:
+            copy = Gtk.Button(label="Copy path")
+            copy.connect("clicked", lambda *_: self._copy(item.location))
+            actions.append(copy)
+            show = Gtk.Button(label="Show in Files")
+            show.connect("clicked", lambda *_: self._reveal(item.location))
+            actions.append(show)
+        close = Gtk.Button(label="Close")
+        close.connect("clicked", lambda *_: self.split.set_show_sidebar(False))
+        actions.append(close)
+        box.append(actions)
+        self.split.set_show_sidebar(True)
+
+    def _copy(self, text: str) -> None:
+        try:
+            self.get_clipboard().set(text)
+        except Exception as exc:  # noqa: BLE001
+            self.status.set_label(f"Could not copy: {exc}")
+
+    def _reveal(self, path: str) -> None:
+        file = Gio.File.new_for_path(path)
+        launcher = Gtk.FileLauncher.new(file)
+        if os.path.isdir(path):
+            launcher.launch(self, None, lambda *_: None)
+        else:
+            launcher.open_containing_folder(self, None, lambda *_: None)
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        win = self.props.active_window
+        if win is None:
+            provider = Gtk.CssProvider()
+            try:
+                provider.load_from_string(CSS)
+            except AttributeError:  # GTK < 4.12
+                provider.load_from_data(CSS.encode())
+            from gi.repository import Gdk
+
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            win = Window(self)
+            cached = cache.load()
+            if cached:
+                win.populate(cached)  # instant: show the last scan while a fresh one runs
+            win.start_scan()  # once per launch; nothing runs after the window closes
+        win.present()
+
+
+def main() -> int:
+    return App().run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

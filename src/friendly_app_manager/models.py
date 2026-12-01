@@ -1,0 +1,61 @@
+"""Data model shared by every backend, the cache, the CLI and the GUI."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, fields
+
+# The four top-level tabs, in display order.
+TABS = ("apps", "cli", "libraries", "system")
+
+TAB_TITLES = {
+    "apps": "Apps",
+    "cli": "Command-line tools",
+    "libraries": "Libraries",
+    "system": "System",
+}
+
+# Where an item came from. Shown to the user as a small badge.
+SOURCE_LABELS = {
+    "apt": "Software package",
+    "flatpak": "Flatpak",
+    "snap": "Snap",
+    "appimage": "AppImage",
+    "manual": "Manual install",
+}
+
+
+@dataclass
+class Item:
+    id: str  # unique and stable, e.g. "apt:firefox-esr", "flatpak:org.telegram.desktop/stable"
+    name: str  # what the user expects to see ("Firefox"), not the package name
+    tab: str  # one of TABS
+    source: str  # one of SOURCE_LABELS
+    summary: str = ""
+    package: str = ""  # raw package / app id, for power users
+    version: str = ""
+    size: int = 0  # bytes, 0 = unknown
+    icon: str = ""  # icon theme name or absolute file path
+    desktop_file: str = ""
+    location: str = ""  # best known install path, "" = unknown
+    used_by: list[str] = field(default_factory=list)  # friendly names of apps that need this
+    unused: bool = False  # True only when the package manager itself says nothing needs it
+    extra: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Item":
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+def human_size(num_bytes: int) -> str:
+    if not num_bytes:
+        return "unknown size"
+    size = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1000 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} GB"
