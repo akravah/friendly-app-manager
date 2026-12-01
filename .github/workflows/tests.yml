@@ -13,3 +13,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install pytest
       - run: pytest -q
+
+  distros:
+    # the real tool against real Fedora, Arch and openSUSE (dnf, pacman, zypper), in containers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/test-distros.sh

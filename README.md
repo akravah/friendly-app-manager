@@ -7,15 +7,15 @@ Built for people switching from Windows. Licensed GPL-3.0-or-later. Forks and co
 
 ![Apps list with Steam selected, showing its size, path and data](docs/screenshots/apps.png)
 
-> **Status: v0.4 (early).** Everything below works and is tested, but the password-protected uninstall steps
-> (apt, Snap, Flatpak) have had little real-world use so far. Try it on something you don't mind losing first,
-> and read the plan it shows before you confirm. See [Limits](#limits).
+> **Status: v0.5 (early).** Everything below works and is tested, but the password-protected uninstall steps
+> have had little real-world use so far. Try it on something you don't mind losing first, and read the plan it
+> shows before you confirm. See [Limits](#limits).
 
 ## The problems this solves
 
 | The problem on Linux | What Friendly App Manager does |
 |---|---|
-| There is no single place that lists everything installed. Software centres show one source; the rest is invisible. | One list for apt packages, Flatpak, Snap, AppImage **and apps installed by hand** (tarballs, vendor installers). |
+| There is no single place that lists everything installed. Software centres show one source; the rest is invisible. | One list for system packages (apt, dnf, zypper, pacman), Flatpak, Snap, AppImage **and apps installed by hand** (tarballs, vendor installers). |
 | Package managers show thousands of entries: apps mixed with libraries and system files. | Four tabs: **Apps**, **Command-line tools**, **Libraries**, **System**. Most people only ever need the first. |
 | Apps appear under package names ("steam-installer") or as tiny stubs. Steam shows as 129 KB while 13 GB sits in your home folder. | Apps use the name in their own menu entry ("Steam"), and their size **includes their data**: "13.3 GB (program 129 KB + your data 13.3 GB)". |
 | You can't tell where an app lives or what files it keeps. | Every item shows its path, with *Copy path* and *Show in Files*, and apps list their data folders (*Show my data*). |
@@ -27,9 +27,16 @@ Built for people switching from Windows. Licensed GPL-3.0-or-later. Forks and co
 
 ## Install
 
-Works on any Linux with Python 3.10+, GTK 4 and libadwaita. Package-manager support (the full list of installed packages, the Libraries and
-System tabs, and uninstalling packages) is for Debian, Ubuntu and their derivatives so far. On other distributions you get Flatpak, Snap,
-AppImage and manually installed apps; support for `dnf`, `pacman` and others is welcome as contributions.
+Works on any Linux with Python 3.10+, GTK 4 and libadwaita. Supported package managers:
+
+| Family | Distributions | Package manager |
+|---|---|---|
+| Debian | Debian, Ubuntu, Mint, Pop!_OS, … | `apt` |
+| Red Hat / SUSE (rpm) | Fedora, RHEL, AlmaLinux, Rocky, CentOS, openSUSE | `dnf` (also `yum` on RHEL 8+) and `zypper` |
+| Arch | Arch, Manjaro, EndeavourOS, … | `pacman` |
+
+Flatpak, Snap, AppImage and manually installed apps work on every distribution. Other package managers
+(`apk`, `xbps`, `portage`, `nix`, …) are not supported yet; contributions are welcome.
 
 ```sh
 # install the GTK bindings first if they are missing:
@@ -107,12 +114,18 @@ their own uninstaller. A menu entry whose program is already gone can be cleaned
 | Libraries | Libraries, plugins, data and development files; Flatpak runtimes |
 | System | Essential/required packages **and everything they depend on** (so `libc6` lands here) |
 
-"Unused" comes straight from `apt-get -s autoremove`, so it matches what apt itself would clean up. Sizes of home-folder data
+"Unused" comes straight from your package manager (`apt-get -s autoremove`, `pacman -Qdt`, `dnf repoquery --unneeded`,
+`zypper packages --unneeded`), so it matches what it would clean up itself. Sizes of home-folder data
 are measured in the background after the window opens and remembered for the next start.
 
 ## Limits
 
-- Software-package support (apt) is Debian-family only so far. On other distributions the app runs, but shows only Flatpak, Snap, AppImage and manual apps.
+- Package managers: apt, dnf/yum, zypper and pacman. Others (apk, xbps, portage, nix) aren't supported yet.
+- **Where it was tested.** Debian 13 on a real desktop, including the window. Fedora (dnf5), AlmaLinux 9 (dnf4), openSUSE Tumbleweed and Arch were tested
+  in containers (`scripts/test-distros.sh`): scan, list, previewing an uninstall as a normal user, and a real uninstall as root. The window itself and
+  the password prompt (`pkexec`) have **not** been run on those distributions yet; reports are very welcome.
+- On openSUSE, and on dnf4 systems when it can't preview as a normal user, "libraries that become unused" isn't offered for an app,
+  because those tools only simulate a removal as root. Packages that are *already* unused still show as unused and can be removed.
 - Manual installs are detected from their menu launcher. Installs with no launcher aren't found yet.
 - pip / npm / cargo tools aren't listed yet.
 - For Python (pip) programs we remove their launcher and script and tell you the `pip uninstall` command for the rest.
@@ -126,7 +139,8 @@ are measured in the background after the window opens and remembered for the nex
 2. ✅ v0.2 uninstall for apt, Flatpak, Snap
 3. ✅ v0.3 uninstall for manually installed apps with confidence levels
 4. ✅ v0.4 install script, real app names, data and total size, partial uninstall
-5. Next: `.deb` / Flatpak / AppImage packaging, other distributions, manual installs without a menu entry, pip/npm/cargo
+5. ✅ v0.5 Fedora/RHEL/openSUSE (dnf, zypper) and Arch (pacman)
+6. Next: `.deb` / Flatpak / AppImage packaging, more package managers, manual installs without a menu entry, pip/npm/cargo
 
 ## Contributing
 

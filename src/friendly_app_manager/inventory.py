@@ -6,9 +6,10 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 from . import tracking
-from .backends import apt, appimage, flatpak, manual, snap
+from .backends import apt, appimage, flatpak, manual, pacman, rpm, snap
+from .backends.native import Owned
 from .cache import Inventory, cache_path, now_iso
-from .models import Item
+from .models import NATIVE_SOURCES, Item
 
 
 def _safe(fn, *args):
@@ -42,7 +43,7 @@ def attach_user_data(items: list[Item], home: str | None = None) -> None:
     for item in items:
         if item.tab != "apps":
             continue
-        if item.source == "apt":
+        if item.source in NATIVE_SOURCES:
             files = tracking.user_data(item, home, owns=no_owner, sizes=False)
         elif item.source in ("flatpak", "snap"):
             files = tracking.sandbox_data(item, home, sizes=False)
@@ -86,7 +87,7 @@ def measure_user_data(items: list[Item]) -> bool:
 
 def apply_app_names(items: list[Item], launchers: dict[str, tuple[str, str, str]]) -> None:
     """Call an app by the name in its own menu entry ("Steam"), not the package's stub ("Install Steam")."""
-    apps = [i for i in items if i.source == "apt" and i.tab == "apps" and i.location]
+    apps = [i for i in items if i.source in NATIVE_SOURCES and i.tab == "apps" and i.location]
     for target, (name, path, _icon) in launchers.items():
         owners = [i for i in apps if i.location == target]
         if len(owners) == 1 and owners[0].name != name:  # exactly one app, so the match is unambiguous
@@ -99,12 +100,19 @@ def apply_app_names(items: list[Item], launchers: dict[str, tuple[str, str, str]
 
 
 def scan_all(measure: bool = False) -> Inventory:
+    items: list[Item] = []
+    owned = Owned(set(), set())
     with ThreadPoolExecutor() as pool:
-        apt_future = pool.submit(_safe, apt.scan)
+        # every system package manager that is present answers; the others return nothing
+        native = [pool.submit(_safe, fn) for fn in (apt.scan, rpm.scan, pacman.scan)]
         others = [pool.submit(_safe, fn) for fn in (flatpak.scan, snap.scan, appimage.scan)]
-        apt_result = apt_future.result()
-        apt_items, owned = apt_result if apt_result else ([], apt.Owned(set(), set()))
-        items = list(apt_items)
+        for future in native:
+            result = future.result()
+            if result:
+                found, files = result
+                items.extend(found)
+                owned.desktop_files |= files.desktop_files
+                owned.bin_files |= files.bin_files
         for future in others:
             items.extend(future.result())
     items.extend(_safe(manual.scan, owned))

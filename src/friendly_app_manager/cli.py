@@ -7,9 +7,9 @@ import json
 import sys
 
 from . import cache, uninstall
-from .backends import apt
+from .backends import managers
 from .inventory import scan_all
-from .models import SOURCE_LABELS, TAB_TITLES, TABS, human_size
+from .models import NATIVE_SOURCES, SOURCE_LABELS, TAB_TITLES, TABS, human_size
 from .search import search
 
 
@@ -59,8 +59,8 @@ def _cmd_show(args) -> int:
         return 1
     for item in matches:
         print(json.dumps(item.to_dict(), indent=2))
-        if item.source == "apt" and args.files:
-            print("\n".join(apt.package_files(item.package)))
+        if item.source in NATIVE_SOURCES and args.files:
+            print("\n".join(managers.package_files(item)))
     return 0
 
 

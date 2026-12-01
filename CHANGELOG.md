@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+- Fedora, RHEL-family (AlmaLinux, Rocky, CentOS) and openSUSE support (`dnf`, `zypper`), and Arch family support (`pacman`): the full inventory,
+  Libraries and System tabs, "unused", and uninstall, as on Debian.
+- The delete-safety check now knows the rpm and pacman file databases, and refuses to delete anything if a database cannot be read.
+- `scripts/test-distros.sh` tests all of this against real distributions in Docker.
+
 ## 0.4.0
 - `install.sh`: installs a menu entry, icon and terminal commands for the current user, no password needed.
 - Every app shows what it keeps in your home folder and counts it in its size: package, Flatpak, Snap,

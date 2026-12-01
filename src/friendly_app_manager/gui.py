@@ -18,9 +18,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from . import cache, uninstall  # noqa: E402
-from .backends import apt  # noqa: E402
+from .backends import managers  # noqa: E402
 from .inventory import measure_user_data, scan_all  # noqa: E402
-from .models import SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
+from .models import NATIVE_SOURCES, SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
 from .search import search  # noqa: E402
 
 APP_ID = "org.akravah.FriendlyAppManager"
@@ -245,11 +245,12 @@ class Window(Adw.ApplicationWindow):
 
         def checks(options, collection) -> Gtk.FlowBox:
             flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=8, column_spacing=14, hexpand=True)
-            for key, label in options:
+            for keys, label in options:
                 btn = Gtk.CheckButton(label=label, active=True)
+                keys = (keys,) if isinstance(keys, str) else keys
 
-                def toggled(b, key=key):
-                    (collection.add if b.get_active() else collection.discard)(key)
+                def toggled(b, keys=keys):
+                    (collection.update if b.get_active() else collection.difference_update)(keys)
                     self.run_search()
 
                 btn.connect("toggled", toggled)
@@ -260,7 +261,10 @@ class Window(Adw.ApplicationWindow):
         self.sort_menu.connect("notify::selected", self._sort_changed)
         line("Sort by", self.sort_menu)
         line("Search in", checks([(t, TAB_TITLES[t]) for t in TABS], self.filter_tabs))
-        line("Installed with", checks(list(SOURCE_LABELS.items()), self.filter_sources))
+        labelled: dict[str, list[str]] = {}
+        for source, label in SOURCE_LABELS.items():  # apt, rpm and pacman all read "Software package"
+            labelled.setdefault(label, []).append(source)
+        line("Installed with", checks([(tuple(s), label) for label, s in labelled.items()], self.filter_sources))
         unused = Gtk.ToggleButton(label="Only things nothing needs", halign=Gtk.Align.START,
                                   tooltip_text="Show only software that nothing else depends on, so it is safe to remove")
         unused.connect("toggled", lambda b: (setattr(self, "only_unused", b.get_active()), self.run_search()))
@@ -403,10 +407,10 @@ class Window(Adw.ApplicationWindow):
             row("Size", f"{human_size(item.total_size)}  (program {human_size(item.size)} + your data {human_size(item.data_size)})")
         else:
             row("Size", human_size(item.size))
-        path = item.location or (apt.main_path(item.package) if item.source == "apt" else "")
+        path = item.location or (managers.main_path(item) if item.source in NATIVE_SOURCES else "")
         if path:
             row("Location", path)
-        elif item.source == "apt":
+        elif item.source in NATIVE_SOURCES:
             row("Location", "Managed by the system package manager")
         if item.extra.get("also_called"):
             row("Package menu entry", f"The package itself calls this \"{item.extra['also_called']}\".")
@@ -422,7 +426,7 @@ class Window(Adw.ApplicationWindow):
             names = item.used_by
             text = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
             row("Needed by", text)
-        elif item.tab in ("libraries", "cli") and item.source == "apt":
+        elif item.tab in ("libraries", "cli") and item.source in NATIVE_SOURCES:
             row("Needed by", "No installed app needs this directly")
         if item.unused:
             row("Status", "Nothing needs this, so it is safe to remove.")
@@ -517,7 +521,7 @@ class Window(Adw.ApplicationWindow):
         dialog = Adw.Dialog(title=f"Uninstall {item.name}?", content_width=680)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14, margin_bottom=14, margin_start=18, margin_end=18)
         partial = Gtk.CheckButton(
-            label="Keep the app installed and only delete its data", visible=item.source in ("apt", "flatpak", "snap") and bool(analysis.files)
+            label="Keep the app installed and only delete its data", visible=item.source in (*NATIVE_SOURCES, "flatpak", "snap") and bool(analysis.files)
         )
         keep = Gtk.CheckButton(label="Keep my settings and data", active=True)
         cleanup_total = sum(r.size for r in analysis.cleanup)

@@ -14,6 +14,12 @@ PYTHONPATH=src /usr/bin/python3 -m friendly_app_manager.gui   # needs python3-gi
 
 The window must run on the **system** Python, which ships the GTK bindings. The core and command line work on any Python 3.10+.
 
+## Testing on other distributions
+
+`scripts/test-distros.sh` runs the real tool inside Fedora, Arch and openSUSE containers (needs Docker): it scans, previews an uninstall as a normal
+user, checks the base system is locked, and really uninstalls a small package. Run it after touching a package-manager backend.
+Unit tests use real command output as fixtures (see `tests/test_rpm_pacman.py`); add yours the same way.
+
 ## Ground rules
 
 - **Anything that deletes files must be conservative.** Deletion is allowed only through `tracking.unsafe_reason`,
@@ -25,7 +31,9 @@ The window must run on the **system** Python, which ships the GTK bindings. The 
 
 ## Good first areas
 
-- Other distributions (Fedora/dnf, Arch/pacman, openSUSE/zypper). Each source is a small module in `src/friendly_app_manager/backends/`.
+- More package managers (apk, xbps, portage, nix). Each is a small module in `src/friendly_app_manager/backends/`: read the database into
+  `native.Pkg` records and the files each package owns, then call `native.build_items`. Add how to preview and run a removal in `managers.py`,
+  and teach `tracking.OwnedPaths` about its file lists (the delete-safety check must know them).
 - pip / npm / cargo tools.
 - Manual installs that have no menu entry.
 - Packaging: `.deb`, Flatpak, AppImage.

@@ -14,9 +14,9 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import tracking
-from .backends import apt
+from .backends import managers
 from .cache import Inventory
-from .models import Item
+from .models import NATIVE_SOURCES, Item
 from .util import run, run_checked
 
 SYSTEM_BLOCK = (
@@ -86,29 +86,35 @@ class Analysis:
         warnings = plan.warnings
         if self.running:
             warnings.append("This app looks like it is open right now. Close it before uninstalling.")
-        if keep_app and item.source in ("apt", "flatpak", "snap") and self.files:
+        if keep_app and item.source in (*NATIVE_SOURCES, "flatpak", "snap") and self.files:
             plan.method = "files"
             plan.files = list(self.files)
             plan.selected = tracking.default_selected(self.files, keep_data=False, include_guesses=include_guesses)
             warnings.append("The app itself stays installed. Only the files ticked below are deleted, to the Trash first.")
             return plan
 
-        if item.source == "apt":
+        if item.source in NATIVE_SOURCES:
+            manager = managers.for_source(item.source)
             plan.can_clean_unused = bool(self.cleanup)
             plan.also_removes = list(self.collateral)
             plan.cleanup = list(self.cleanup) if remove_unused else []
             packages = [item.package] + [r.package for r in plan.cleanup]
-            verb = "remove" if keep_data else "purge"
-            plan.steps = [_priv(["apt-get", verb, "-y", *packages], apt_env=True)]
+            plan.steps = [_priv(manager.remove(packages, not keep_data), apt_env=manager.noninteractive_env)]
             plan.base_freed = item.size + sum(r.size for r in self.collateral) + sum(r.size for r in plan.cleanup)
             if self.collateral:
                 names = ", ".join(r.name for r in self.collateral)
                 warnings.append(f"Uninstalling this also removes other software that needs it: {names}.")
-            warnings.append(
-                "System-wide settings are kept, so a reinstall picks up where you left off."
-                if keep_data
-                else "System-wide settings (in /etc) are deleted too. Files in your home folder are never touched by the package manager."
-            )
+            if manager.name in ("apt", "pacman"):
+                warnings.append(
+                    "System-wide settings are kept, so a reinstall picks up where you left off."
+                    if keep_data
+                    else "System-wide settings (in /etc) are deleted too. Files in your home folder are never touched by the package manager."
+                )
+            else:
+                warnings.append(
+                    "Settings you changed in /etc are saved next to the originals with a .rpmsave ending. "
+                    "Files in your home folder are never touched by the package manager."
+                )
             if self.files:
                 plan.files = list(self.files)
                 plan.selected = tracking.default_selected(self.files, keep_data, include_guesses)
@@ -154,7 +160,8 @@ class Analysis:
         return plan
 
 
-_METHOD = {"apt": "apt", "flatpak": "flatpak", "snap": "snap", "manual": "files", "appimage": "files"}
+_METHOD = {"apt": "apt", "rpm": "rpm", "pacman": "pacman", "flatpak": "flatpak", "snap": "snap",
+           "manual": "files", "appimage": "files"}
 
 
 def _priv(cmd: list[str], apt_env: bool = False) -> list[str]:
@@ -178,7 +185,7 @@ def _needed_by(names: list[str]) -> str:
 
 
 def _by_base(inv: Inventory) -> dict[str, Item]:
-    return {i.package.split(":")[0]: i for i in inv.items if i.source == "apt"}
+    return {i.package.split(":")[0]: i for i in inv.items if i.source in NATIVE_SOURCES}
 
 
 def _related(base: str, known: dict[str, Item]) -> Related:
@@ -186,15 +193,15 @@ def _related(base: str, known: dict[str, Item]) -> Related:
     return Related(base, item.name if item else base, item.size if item else 0)
 
 
-def _analyze_apt(a: Analysis, inv: Inventory, runner: Callable[[list[str]], str]) -> None:
+def _analyze_native(a: Analysis, inv: Inventory, runner: Callable[[list[str]], str]) -> None:
     item = a.item
+    manager = managers.for_source(item.source)
+    if manager is None:
+        a.blocked = "The package manager for this app was not found on this computer, so it is locked."
+        return
     known = _by_base(inv)
     own = item.package.split(":")[0]
-    with ThreadPoolExecutor(2) as pool:  # each simulation takes a second or two, so run them together
-        plain = pool.submit(runner, ["apt-get", "-s", "remove", item.package])
-        auto = pool.submit(runner, ["apt-get", "-s", "--auto-remove", "remove", item.package])
-        removed = {n.split(":")[0] for n in apt.parse_autoremove(plain.result())}
-        with_cleanup = {n.split(":")[0] for n in apt.parse_autoremove(auto.result())}
+    removed, with_cleanup = manager.preview(item.package, runner)
     if own not in removed:
         a.blocked = "The package manager could not confirm what removing this would affect, so it is locked."
         return
@@ -207,9 +214,10 @@ def _analyze_apt(a: Analysis, inv: Inventory, runner: Callable[[list[str]], str]
     a.collateral = [_related(b, known) for b in sorted(collateral)]
 
     # What would become unused once it is gone (the libraries it was the last user of).
-    already_unused = {b for b, i in known.items() if i.unused}
-    newly = with_cleanup - removed - already_unused
-    a.cleanup = [_related(b, known) for b in sorted(newly) if b in known and known[b].tab != "system"]
+    if with_cleanup is not None:
+        already_unused = {b for b, i in known.items() if i.unused}
+        newly = with_cleanup - removed - already_unused
+        a.cleanup = [_related(b, known) for b in sorted(newly) if b in known and known[b].tab != "system"]
 
 
 def analyze(
@@ -224,8 +232,8 @@ def analyze(
     if item.tab == "system":
         a.blocked = SYSTEM_BLOCK
         return a
-    if item.tab == "libraries" and item.source in ("apt", "flatpak"):
-        if item.source == "apt" and not item.unused:
+    if item.tab == "libraries" and item.source in (*NATIVE_SOURCES, "flatpak"):
+        if item.source in NATIVE_SOURCES and not item.unused:
             who = _needed_by(item.used_by)
             a.blocked = (
                 f"Needed by {who}. Removing it could break them, so it is locked. "
@@ -238,8 +246,8 @@ def analyze(
             a.blocked = f"Needed by {_needed_by(item.used_by)}. It is locked while they are installed."
             return a
 
-    if item.source == "apt":
-        _analyze_apt(a, inv, runner)
+    if item.source in NATIVE_SOURCES:
+        _analyze_native(a, inv, runner)
         if item.tab == "apps" and not a.blocked:
             a.files = tracking.user_data(item, h, owns)
     elif item.source == "flatpak":
@@ -352,7 +360,7 @@ def _remove_files(plan: Plan, home: str | None, owns, runner, use_trash: bool) -
     if errors:
         return Result(False, f"Some files could not be removed ({summary}).", "\n".join(errors))
     note = " Empty the Trash to get the space back." if trashed else ""
-    if plan.item.source in ("apt", "flatpak", "snap"):  # data-only removal: the program is still there
+    if plan.item.source in (*NATIVE_SOURCES, "flatpak", "snap"):  # data-only removal: the program is still there
         return Result(True, f"The selected files of {plan.item.name} were removed ({summary}). The app itself is still installed.{note}")
     return Result(True, f"{plan.item.name} was removed ({summary}).{note}")
 

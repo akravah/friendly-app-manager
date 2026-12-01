@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
 
 from . import desktop
+from .util import run
 from .backends.apt import INFO_DIR
 from .models import Item
 
@@ -62,14 +64,55 @@ _GENERIC_NAMES = {
 }
 
 
-class OwnedPaths:
-    """Every path a .deb owns, read once from dpkg's file lists.
+PACMAN_DB = Path("/var/lib/pacman/local")
 
-    Asking `dpkg-query -S` per path costs about 0.25 s each, which adds up to seconds per app.
+
+def _pacman_owned(db: Path) -> set[bytes]:
+    """Paths from pacman's per-package `files` lists (stored without the leading slash)."""
+    paths: set[bytes] = set()
+    for files in db.glob("*/files"):
+        try:
+            lines = files.read_bytes().split(b"\n")
+        except OSError:
+            continue
+        listing = False
+        for line in lines:
+            if line.startswith(b"%"):
+                listing = line == b"%FILES%"
+            elif listing and line:
+                paths.add(b"/" + line.rstrip(b"/"))
+    return paths
+
+
+class OwnedPaths:
+    """Every path some software package owns, read once from the package manager's own file lists.
+
+    Asking the package manager per path (`dpkg-query -S`) costs about 0.25 s each, which adds up to
+    seconds per app. With no folder given this reads whichever of dpkg, pacman and rpm the system has.
+    If a package database is there but cannot be read, every path counts as owned, so nothing gets deleted.
     """
 
-    def __init__(self, info_dir: Path = INFO_DIR):
+    def __init__(self, info_dir: Path | None = None):
         self._paths: set[bytes] = set()
+        self._unreadable = False
+        if info_dir is not None:  # a dpkg-style folder of *.list files (tests point this at a temp folder)
+            self._read_dpkg(info_dir)
+            return
+        known = 0
+        if INFO_DIR.is_dir():
+            known += 1
+            self._read_dpkg(INFO_DIR)
+        if PACMAN_DB.is_dir():
+            known += 1
+            self._paths |= _pacman_owned(PACMAN_DB)
+        if shutil.which("rpm"):
+            out = run(["rpm", "-qal"], timeout=120)
+            self._paths.update(os.fsencode(l) for l in out.splitlines() if l.startswith("/"))
+            if out:
+                known += 1
+        self._unreadable = known > 0 and not self._paths
+
+    def _read_dpkg(self, info_dir: Path) -> None:
         for lst in info_dir.glob("*.list"):
             try:
                 self._paths.update(lst.read_bytes().split(b"\n"))
@@ -77,9 +120,11 @@ class OwnedPaths:
                 continue
 
     def __call__(self, path: str) -> bool:
+        if self._unreadable:
+            return True
         variants = {path}
         if path.startswith(("/bin/", "/sbin/", "/lib/")):
-            variants.add("/usr" + path)  # merged-/usr: dpkg may list either spelling
+            variants.add("/usr" + path)  # merged-/usr: a package may list either spelling
         elif path.startswith(("/usr/bin/", "/usr/sbin/", "/usr/lib/")):
             variants.add(path[len("/usr") :])
         return any(os.fsencode(v) in self._paths for v in variants)

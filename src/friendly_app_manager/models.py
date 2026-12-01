@@ -17,11 +17,17 @@ TAB_TITLES = {
 # Where an item came from. Shown to the user as a small badge.
 SOURCE_LABELS = {
     "apt": "Software package",
+    "rpm": "Software package",
+    "pacman": "Software package",
     "flatpak": "Flatpak",
     "snap": "Snap",
     "appimage": "AppImage",
     "manual": "Manual install",
 }
+
+
+# Sources that are the system's own package manager (as opposed to Flatpak, Snap, AppImage, manual installs).
+NATIVE_SOURCES = ("apt", "rpm", "pacman")
 
 
 @dataclass
