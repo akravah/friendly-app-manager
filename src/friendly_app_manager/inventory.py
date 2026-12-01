@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 
+from . import tracking
 from .backends import apt, appimage, flatpak, manual, snap
-from .cache import Inventory, now_iso
+from .cache import Inventory, cache_path, now_iso
+from .models import Item
 
 
 def _safe(fn, *args):
@@ -17,7 +20,70 @@ def _safe(fn, *args):
         return []
 
 
-def scan_all() -> Inventory:
+def _sizes_file():
+    return cache_path().with_name("data-sizes.json")
+
+
+def _load_sizes() -> dict[str, int]:
+    try:
+        return {k: int(v) for k, v in json.loads(_sizes_file().read_text()).items()}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def attach_user_data(items: list[Item], home: str | None = None) -> None:
+    """Note which home-folder data belongs to each package-installed app.
+
+    Finding the folders is quick; measuring them is not (13 GB of Steam files, caches of several GB),
+    so sizes come from the last measurement and `measure_user_data` refreshes them afterwards.
+    """
+    sizes = _load_sizes()
+    for item in items:
+        if item.source != "apt" or item.tab != "apps":
+            continue
+        # these are all paths in the home folder, which no package owns, so skip reading dpkg's lists
+        files = [f for f in tracking.user_data(item, home, owns=lambda p: False, sizes=False) if f.confidence != "guess"]
+        if files:
+            item.extra["data"] = [{"path": f.path, "size": sizes.get(f.path, 0)} for f in files]
+
+
+def measure_user_data(items: list[Item]) -> bool:
+    """Measure the data folders found by `attach_user_data`. Returns True if any size changed."""
+    paths = sorted({d["path"] for i in items for d in i.extra.get("data", [])})
+    if not paths:
+        return False
+    with ThreadPoolExecutor(8) as pool:  # directory walks mostly wait on the disk, so threads help
+        sizes = dict(zip(paths, pool.map(tracking.path_size, paths)))
+    changed = False
+    for item in items:
+        for d in item.extra.get("data", []):
+            if d["size"] != sizes[d["path"]]:
+                d["size"] = sizes[d["path"]]
+                changed = True
+    try:
+        file = _sizes_file()
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(sizes))
+    except OSError:
+        pass  # the saved sizes only make the next start nicer
+    return changed
+
+
+def apply_app_names(items: list[Item], launchers: dict[str, tuple[str, str, str]]) -> None:
+    """Call an app by the name in its own menu entry ("Steam"), not the package's stub ("Install Steam")."""
+    apps = [i for i in items if i.source == "apt" and i.tab == "apps" and i.location]
+    for target, (name, path, _icon) in launchers.items():
+        owners = [i for i in apps if i.location == target]
+        if len(owners) == 1 and owners[0].name != name:  # exactly one app, so the match is unambiguous
+            old = owners[0].name
+            owners[0].extra["also_called"] = old
+            owners[0].extra["own_launcher"] = path
+            owners[0].name = name
+            for other in items:  # libraries say "needed by <app name>", so keep those in step
+                other.used_by = sorted({name if u == old else u for u in other.used_by})
+
+
+def scan_all(measure: bool = False) -> Inventory:
     with ThreadPoolExecutor() as pool:
         apt_future = pool.submit(_safe, apt.scan)
         others = [pool.submit(_safe, fn) for fn in (flatpak.scan, snap.scan, appimage.scan)]
@@ -27,5 +93,9 @@ def scan_all() -> Inventory:
         for future in others:
             items.extend(future.result())
     items.extend(_safe(manual.scan, owned))
+    apply_app_names(items, _safe(manual.app_made_launchers, owned) or {})
+    attach_user_data(items)
+    if measure:
+        measure_user_data(items)
     items.sort(key=lambda i: i.name.lower())
     return Inventory(items=items, scanned_at=now_iso())

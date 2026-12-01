@@ -17,9 +17,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import cache, tracking, uninstall  # noqa: E402
+from . import cache, uninstall  # noqa: E402
 from .backends import apt  # noqa: E402
-from .inventory import scan_all  # noqa: E402
+from .inventory import measure_user_data, scan_all  # noqa: E402
 from .models import SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
 from .search import search  # noqa: E402
 
@@ -103,7 +103,7 @@ def make_factory(show_tab: bool) -> Gtk.SignalListItemFactory:
         sub = item.summary or item.package
         box.sub.set_label(f"{TAB_TITLES[item.tab]} · {sub}" if show_tab else sub)
         box.badge.set_label(SOURCE_LABELS[item.source])
-        box.size.set_label(human_size(item.size) if item.size else "")
+        box.size.set_label(human_size(item.total_size) if item.total_size else "")
         box.unused.set_visible(item.unused)
 
     factory.connect("setup", setup)
@@ -184,13 +184,15 @@ class Window(Adw.ApplicationWindow):
         self.copy_btn.connect("clicked", lambda *_: self._copy(self.current_path))
         self.show_btn = Gtk.Button(label="Show in Files")
         self.show_btn.connect("clicked", lambda *_: self._reveal(self.current_path))
+        self.data_btn = Gtk.Button(label="Show my data")
+        self.data_btn.connect("clicked", lambda *_: self._reveal(self.current.extra["data"][0]["path"]))
         self.remove_btn = Gtk.Button(label="Uninstall…")
         self.remove_btn.add_css_class("destructive-action")
         self.remove_btn.connect("clicked", lambda *_: self.start_uninstall(self.current))
         self.close_btn = Gtk.Button(label="Close")
         self.close_btn.connect("clicked", lambda *_: self.split.set_show_sidebar(False))
         buttons = Gtk.Box(spacing=6)
-        for w in (self.copy_btn, self.show_btn, self.remove_btn, self.close_btn):
+        for w in (self.copy_btn, self.show_btn, self.data_btn, self.remove_btn, self.close_btn):
             buttons.append(w)
         actions = Gtk.CenterBox(margin_bottom=6, margin_start=12, margin_end=12)
         actions.set_start_widget(self.selected_name)
@@ -274,8 +276,8 @@ class Window(Adw.ApplicationWindow):
         if mode == "best" and searching:
             return list(items)  # the search already put the best match first
         if mode in ("big", "small"):
-            known = sorted((i for i in items if i.size > 0), key=lambda i: i.size, reverse=mode == "big")
-            return known + sorted((i for i in items if i.size <= 0), key=lambda i: i.name.lower())  # unknown sizes last
+            known = sorted((i for i in items if i.total_size > 0), key=lambda i: i.total_size, reverse=mode == "big")
+            return known + sorted((i for i in items if i.total_size <= 0), key=lambda i: i.name.lower())  # unknown sizes last
         return sorted(items, key=lambda i: i.name.lower(), reverse=mode == "za")
 
     # ---------- data
@@ -303,6 +305,29 @@ class Window(Adw.ApplicationWindow):
         self.spinner.stop()
         self.refresh_btn.set_sensitive(True)
         self.populate(inv)
+        threading.Thread(target=self._measure, args=(inv,), daemon=True).start()  # sizes fill in as they are measured
+
+    def _measure(self, inv: cache.Inventory) -> None:
+        try:
+            changed = measure_user_data(inv.items)
+        except Exception:  # noqa: BLE001 - sizes are a nicety; the list works without them
+            return
+        if changed:
+            cache.save(inv)
+            GLib.idle_add(self._sizes_ready, inv)
+
+    def _sizes_ready(self, inv: cache.Inventory) -> None:
+        if inv is not self.inv:  # a newer scan replaced it
+            return
+        if self.sort_mode in ("big", "small"):
+            self.populate(inv)  # the order depends on the sizes
+        else:  # refresh only the rows that changed, so the list does not jump
+            for store in (self.stores["apps"], self.results_store):
+                for pos in range(store.get_n_items()):
+                    if store.get_item(pos).item.data_size:
+                        store.items_changed(pos, 1, 1)
+        if self.current is not None and self.current.extra.get("data"):
+            self.show_details(self.current)
 
     def _scan_failed(self, message: str) -> None:
         self.scanning = False
@@ -374,16 +399,25 @@ class Window(Adw.ApplicationWindow):
         row("Installed with", SOURCE_LABELS[item.source])
         if item.version:
             row("Version", item.version)
-        row("Size", human_size(item.size))
+        if item.data_size:
+            row("Size", f"{human_size(item.total_size)}  (program {human_size(item.size)} + your data {human_size(item.data_size)})")
+        else:
+            row("Size", human_size(item.size))
         path = item.location or (apt.main_path(item.package) if item.source == "apt" else "")
         if path:
             row("Location", path)
         elif item.source == "apt":
             row("Location", "Managed by the system package manager")
+        if item.extra.get("also_called"):
+            row("Package menu entry", f"The package itself calls this \"{item.extra['also_called']}\".")
         if item.package and item.package != item.name:
             row("Technical name", item.package)
         if item.desktop_file:
             row("Menu entry", item.desktop_file)
+        data = item.extra.get("data", [])
+        if data:
+            lines = [f"{d['path']}  ({human_size(d['size']) if d['size'] else 'measuring…'})" for d in data]
+            row("Your data", "\n".join(lines))
         if item.used_by:
             names = item.used_by
             text = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
@@ -404,27 +438,9 @@ class Window(Adw.ApplicationWindow):
         self.selected_name.set_label(item.name)
         self.copy_btn.set_visible(bool(path))
         self.show_btn.set_visible(bool(path))
+        self.data_btn.set_visible(bool(item.extra.get("data")))  # where the app keeps its files in your home folder
         self.remove_btn.set_visible(item.tab != "system")  # system items are read-only, but still show where they live
         self.split.set_show_sidebar(True)
-        if item.source == "apt" and item.tab == "apps":
-            threading.Thread(target=self._load_user_data, args=(item, group), daemon=True).start()
-
-    def _load_user_data(self, item: Item, group: Adw.PreferencesGroup) -> None:
-        try:
-            files = [f for f in tracking.user_data(item) if f.confidence != "guess"]
-        except Exception:  # noqa: BLE001 - an extra row is not worth an error message
-            return
-        if files:
-            GLib.idle_add(self._show_user_data, item, group, files)
-
-    def _show_user_data(self, item: Item, group: Adw.PreferencesGroup, files) -> None:
-        if self.current is not item:  # the user already clicked something else
-            return
-        text = "\n".join(f"{f.path}  ({human_size(f.size)})" for f in files)
-        row = Adw.ActionRow(title="Your files", subtitle=text, subtitle_lines=0, subtitle_selectable=True)
-        row.set_use_markup(False)
-        row.add_css_class("property")
-        group.add(row)
 
     # ---------- uninstall
     def _set_busy(self, busy: bool, message: str = "") -> None:
@@ -500,6 +516,9 @@ class Window(Adw.ApplicationWindow):
 
         dialog = Adw.Dialog(title=f"Uninstall {item.name}?", content_width=680)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14, margin_bottom=14, margin_start=18, margin_end=18)
+        partial = Gtk.CheckButton(
+            label="Keep the app installed and only delete its data", visible=item.source == "apt" and bool(analysis.files)
+        )
         keep = Gtk.CheckButton(label="Keep my settings and data", active=True)
         cleanup_total = sum(r.size for r in analysis.cleanup)
         noun = "runtimes" if item.source == "flatpak" else "libraries"
@@ -508,7 +527,7 @@ class Window(Adw.ApplicationWindow):
             visible=bool(analysis.cleanup),
         )
         details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        for w in (keep, unused, details):
+        for w in (partial, keep, unused, details):
             content.append(w)
 
         freed = Gtk.Label(xalign=0, hexpand=True)
@@ -535,7 +554,11 @@ class Window(Adw.ApplicationWindow):
             go.set_sensitive(plan.method != "files" or bool(plan.selected))
 
         def rebuild(*_) -> None:
-            plan = analysis.plan(keep_data=keep.get_active(), remove_unused=unused.get_active())
+            only_data = partial.get_active()
+            keep.set_sensitive(not only_data)
+            unused.set_sensitive(not only_data)
+            go.set_label("Delete data" if only_data else "Uninstall")
+            plan = analysis.plan(keep_data=keep.get_active(), remove_unused=unused.get_active(), keep_app=only_data)
             current["plan"] = plan
             while (child := details.get_first_child()) is not None:
                 details.remove(child)
@@ -562,6 +585,7 @@ class Window(Adw.ApplicationWindow):
             dialog.close()
             self._run_uninstall(plan)
 
+        partial.connect("toggled", rebuild)
         keep.connect("toggled", rebuild)
         unused.connect("toggled", rebuild)
         cancel.connect("clicked", lambda *_: dialog.close())

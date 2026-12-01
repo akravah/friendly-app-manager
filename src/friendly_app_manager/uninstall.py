@@ -75,7 +75,10 @@ class Analysis:
     notes: list[str] = field(default_factory=list)  # plain-language heads-ups shown in the plan
     home: str = ""
 
-    def plan(self, keep_data: bool = True, remove_unused: bool = False, include_guesses: bool = False) -> Plan:
+    def plan(
+        self, keep_data: bool = True, remove_unused: bool = False, include_guesses: bool = False, keep_app: bool = False
+    ) -> Plan:
+        """`keep_app` is the partial uninstall: the app stays installed and only its data is deleted."""
         item = self.item
         plan = Plan(item=item, method=_METHOD[item.source], blocked=self.blocked, running=self.running)
         if self.blocked:
@@ -83,6 +86,12 @@ class Analysis:
         warnings = plan.warnings
         if self.running:
             warnings.append("This app looks like it is open right now. Close it before uninstalling.")
+        if keep_app and item.source == "apt" and self.files:
+            plan.method = "files"
+            plan.files = list(self.files)
+            plan.selected = tracking.default_selected(self.files, keep_data=False, include_guesses=include_guesses)
+            warnings.append("The app itself stays installed. Only the files ticked below are deleted, to the Trash first.")
+            return plan
 
         if item.source == "apt":
             plan.can_clean_unused = bool(self.cleanup)
@@ -335,6 +344,8 @@ def _remove_files(plan: Plan, home: str | None, owns, runner, use_trash: bool) -
     if errors:
         return Result(False, f"Some files could not be removed ({summary}).", "\n".join(errors))
     note = " Empty the Trash to get the space back." if trashed else ""
+    if plan.item.source == "apt":  # data-only removal: the program is still there
+        return Result(True, f"The selected files of {plan.item.name} were removed ({summary}). The app itself is still installed.{note}")
     return Result(True, f"{plan.item.name} was removed ({summary}).{note}")
 
 

@@ -36,6 +36,31 @@ def _is_package_owned(target: str, owned: Owned) -> bool:
     return bool(candidates & owned.bin_files)
 
 
+def app_made_launchers(owned: Owned, launcher_dir: Path | None = None) -> dict[str, tuple[str, str, str]]:
+    """Menu entries an app created for itself in the user's menu, for a program a package installed.
+
+    Steam is the example: the package ships a launcher called "Install Steam", and the real Steam
+    then adds its own "Steam" entry (a link into ~/.steam). People know the app by that second name.
+    Returns {program path: (name, launcher path, icon)}. Plain files are skipped: those are shortcuts
+    the user made by hand, and renaming an app after one of those would be a surprise.
+    """
+    directory = launcher_dir or LAUNCHER_DIRS[-1]
+    langs = desktop.current_langs()
+    found: dict[str, tuple[str, str, str]] = {}
+    try:
+        files = sorted(Path(directory).glob("*.desktop"))
+    except OSError:
+        return found
+    for path in files:
+        if not path.is_symlink() or path.name.lower().startswith(_SKIP_PREFIXES):
+            continue
+        entry = desktop.parse(str(path), langs)
+        target = desktop.exec_target(entry.exec) if entry and entry.visible else ""
+        if target and _is_package_owned(target, owned):
+            found.setdefault(target, (entry.name, str(path), entry.icon))
+    return found
+
+
 def scan(owned: Owned, launcher_dirs=None) -> list[Item]:
     langs = desktop.current_langs()
     items = []

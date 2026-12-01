@@ -22,7 +22,7 @@ def _load(rescan: bool) -> cache.Inventory:
 
 
 def _cmd_scan(args) -> int:
-    inv = scan_all()
+    inv = scan_all(measure=True)
     cache.save(inv)
     if args.json:
         json.dump({"scanned_at": inv.scanned_at, "counts": inv.counts()}, sys.stdout)
@@ -45,7 +45,7 @@ def _cmd_list(args) -> int:
         flag = "  [unused]" if item.unused else ""
         print(
             f"{item.name[:36]:<36} {SOURCE_LABELS[item.source]:<16} "
-            f"{item.version[:18]:<18} {human_size(item.size):>10}{flag}"
+            f"{item.version[:18]:<18} {human_size(item.total_size):>10}{flag}"
         )
     print(f"\n{len(results)} shown")
     return 0
@@ -86,12 +86,16 @@ def _cmd_uninstall(args) -> int:
     item = matches[0]
     print(f"Checking what uninstalling {item.name} would affect...")
     analysis = uninstall.analyze(item, inv)
-    plan = analysis.plan(keep_data=not args.delete_data, remove_unused=args.remove_unused, include_guesses=args.include_guesses)
+    plan = analysis.plan(keep_data=not args.delete_data, remove_unused=args.remove_unused,
+                         include_guesses=args.include_guesses, keep_app=args.data_only)
     if plan.blocked:
         print(f"Cannot uninstall: {plan.blocked}", file=sys.stderr)
         return 2
 
-    print(f"\n{item.name} ({SOURCE_LABELS[item.source]}) will be uninstalled.")
+    if args.data_only and plan.method == "files":
+        print(f"\nOnly the data of {item.name} will be deleted. The app stays installed.")
+    else:
+        print(f"\n{item.name} ({SOURCE_LABELS[item.source]}) will be uninstalled.")
     for related in plan.also_removes:
         print(f"  also removed (needs it): {related.name}")
     for related in plan.cleanup:
@@ -145,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     p_un.add_argument("--delete-data", action="store_true", help="also delete settings and saved data (default: keep)")
     p_un.add_argument("--remove-unused", action="store_true", help="also remove libraries that become unused")
     p_un.add_argument("--include-guesses", action="store_true", help="tick guessed files too (manual apps)")
+    p_un.add_argument("--data-only", action="store_true", help="keep the app installed and only delete its data (package apps)")
     p_un.add_argument("--dry-run", action="store_true", help="only show the plan")
     p_un.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p_un.set_defaults(fn=_cmd_uninstall)

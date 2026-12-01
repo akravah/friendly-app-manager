@@ -41,6 +41,16 @@ class Item:
     unused: bool = False  # True only when the package manager itself says nothing needs it
     extra: dict = field(default_factory=dict)
 
+    @property
+    def data_size(self) -> int:
+        """Bytes the app keeps in the home folder (settings, downloaded libraries); 0 = none or not measured yet."""
+        return sum(d.get("size", 0) for d in self.extra.get("data", []))
+
+    @property
+    def total_size(self) -> int:
+        """What the user would think of as the app's size: the program plus its data."""
+        return self.size + self.data_size
+
     def to_dict(self) -> dict:
         return asdict(self)
 

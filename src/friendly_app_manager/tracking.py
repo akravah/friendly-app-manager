@@ -315,11 +315,13 @@ def _find_data(strong: set[str], weak: set[str], h: str, add) -> None:
                 add(path, "guess", "data", "Folder with a similar name. It may or may not belong to this app")
 
 
-def user_data(item: Item, home: str | None = None, owns: Callable[[str], bool] | None = None) -> list[TrackedFile]:
+def user_data(
+    item: Item, home: str | None = None, owns: Callable[[str], bool] | None = None, sizes: bool = True
+) -> list[TrackedFile]:
     """What a package-installed app keeps in the home folder (settings, downloaded game libraries, ...).
 
     The package manager never touches these, so without this an app like Steam looks like a 129 KB
-    installer while 12 GB sits in ~/.steam.
+    installer while 13 GB sits in ~/.steam. `sizes=False` skips measuring (the slow part).
     """
     h = real_home(home)
     owns = owns or OwnedPaths()
@@ -328,7 +330,8 @@ def user_data(item: Item, home: str | None = None, owns: Callable[[str], bool] |
     def add(path: str, confidence: str, kind: str, reason: str) -> None:
         if path in found or unsafe_reason(path, h, owns):
             return
-        found[path] = TrackedFile(path, confidence, kind, reason, path_size(path), os.path.isdir(path) and not os.path.islink(path))
+        size = path_size(path) if sizes else 0
+        found[path] = TrackedFile(path, confidence, kind, reason, size, os.path.isdir(path) and not os.path.islink(path))
 
     target = os.path.basename(launcher_target(item))
     names = {_norm(target), _norm(item.package.split(":")[0]), _norm(os.path.basename(item.desktop_file).removesuffix(".desktop"))}
