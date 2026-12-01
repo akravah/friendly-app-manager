@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 
-from . import cache
+from . import cache, uninstall
 from .backends import apt
 from .inventory import scan_all
 from .models import SOURCE_LABELS, TAB_TITLES, TABS, human_size
@@ -64,6 +64,50 @@ def _cmd_show(args) -> int:
     return 0
 
 
+def _cmd_uninstall(args) -> int:
+    inv = _load(False)
+    matches = [i for i in inv.items if i.id == args.id or i.package == args.id or i.name.lower() == args.id.lower()]
+    if len(matches) != 1:
+        print(f"{'No item' if not matches else 'Several items'} match {args.id!r}; use the exact id from `list --json`.", file=sys.stderr)
+        for m in matches:
+            print(f"  {m.id}", file=sys.stderr)
+        return 1
+    item = matches[0]
+    print(f"Checking what uninstalling {item.name} would affect...")
+    analysis = uninstall.analyze(item, inv)
+    plan = analysis.plan(keep_data=not args.delete_data, remove_unused=args.remove_unused, include_guesses=args.include_guesses)
+    if plan.blocked:
+        print(f"Cannot uninstall: {plan.blocked}", file=sys.stderr)
+        return 2
+
+    print(f"\n{item.name} ({SOURCE_LABELS[item.source]}) will be uninstalled.")
+    for related in plan.also_removes:
+        print(f"  also removed (needs it): {related.name}")
+    for related in plan.cleanup:
+        print(f"  also removed (now unused): {related.name}")
+    for f in plan.files:
+        mark = "x" if f.path in plan.selected else " "
+        print(f"  [{mark}] {f.confidence:<7} {f.path}  ({human_size(f.size)}) - {f.reason}")
+    for step in plan.steps:
+        print(f"  will run: {uninstall.describe_command(step)}")
+    print(f"Disk space freed: {human_size(plan.freed)}")
+    for warning in plan.warnings:
+        print(f"Note: {warning}")
+
+    if args.dry_run:
+        return 0
+    if not args.yes and input("\nContinue? [y/N] ").strip().lower() != "y":
+        print("Cancelled. Nothing was changed.")
+        return 1
+    result = uninstall.execute(plan)
+    print(result.message)
+    if result.details:
+        print(result.details, file=sys.stderr)
+    if result.ok:
+        cache.save(scan_all())  # keep the saved list in step with reality
+    return 0 if result.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="friendly-app-manager", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -84,6 +128,15 @@ def main(argv: list[str] | None = None) -> int:
     p_show.add_argument("id", help="item id or raw package name")
     p_show.add_argument("--files", action="store_true", help="also list installed files (apt)")
     p_show.set_defaults(fn=_cmd_show)
+
+    p_un = sub.add_parser("uninstall", help="uninstall one item (shows the plan and asks first)")
+    p_un.add_argument("id", help="item id, package name or app name")
+    p_un.add_argument("--delete-data", action="store_true", help="also delete settings and saved data (default: keep)")
+    p_un.add_argument("--remove-unused", action="store_true", help="also remove libraries that become unused")
+    p_un.add_argument("--include-guesses", action="store_true", help="tick guessed files too (manual apps)")
+    p_un.add_argument("--dry-run", action="store_true", help="only show the plan")
+    p_un.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    p_un.set_defaults(fn=_cmd_uninstall)
 
     args = parser.parse_args(argv)
     return args.fn(args)

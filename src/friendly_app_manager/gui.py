@@ -17,7 +17,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import cache  # noqa: E402
+from . import cache, uninstall  # noqa: E402
 from .inventory import scan_all  # noqa: E402
 from .models import SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
 from .search import search  # noqa: E402
@@ -107,6 +107,7 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title="Friendly App Manager", default_width=1180, default_height=760)
         self.inv = cache.Inventory()
         self.scanning = False
+        self.busy = False  # checking or running an uninstall
         self.filter_tabs = set(TABS)
         self.filter_sources = set(SOURCE_LABELS)
         self.only_unused = False
@@ -331,10 +332,12 @@ class Window(Adw.ApplicationWindow):
         elif item.tab in ("libraries", "cli") and item.source == "apt":
             row("Needed by", "No installed app needs this directly")
         if item.unused:
-            row("Status", "Nothing needs this. It will be safe to remove once removal is added.")
-        if item.source == "manual":
+            row("Status", "Nothing needs this, so it is safe to remove.")
+        if item.source in ("manual", "appimage"):
             row("Heads-up", "Installed by hand, so there is no official list of its files. "
-                "When removal is added we will show our best guess and ask before deleting.")
+                "Uninstalling shows our best guess of what belongs to it and asks before deleting.")
+        if item.tab == "system":
+            row("Locked", "Part of your base system, so it cannot be uninstalled here.")
         box.append(group)
 
         actions = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=6)
@@ -349,7 +352,171 @@ class Window(Adw.ApplicationWindow):
         close.connect("clicked", lambda *_: self.split.set_show_sidebar(False))
         actions.append(close)
         box.append(actions)
+        if item.tab != "system":
+            remove = Gtk.Button(label="Uninstall…", halign=Gtk.Align.CENTER, margin_top=6)
+            remove.add_css_class("destructive-action")
+            remove.connect("clicked", lambda *_: self.start_uninstall(item))
+            box.append(remove)
         self.split.set_show_sidebar(True)
+
+    # ---------- uninstall
+    def _set_busy(self, busy: bool, message: str = "") -> None:
+        self.busy = busy
+        self.refresh_btn.set_sensitive(not busy and not self.scanning)
+        self.split.set_sensitive(not busy)
+        if busy:
+            self.spinner.start()
+            self.status.set_label(message)
+        elif not self.scanning:
+            self.spinner.stop()
+            self.status.set_label(f"{len(self.inv.items):,} items")
+
+    def start_uninstall(self, item: Item) -> None:
+        if self.busy or self.scanning:
+            return
+        self._set_busy(True, f"Checking what uninstalling {item.name} would affect…")
+
+        def work():
+            try:
+                analysis = uninstall.analyze(item, self.inv)
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                GLib.idle_add(self._uninstall_message, "Could not check this app", str(exc))
+                return
+            GLib.idle_add(self._show_plan, analysis)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _uninstall_message(self, heading: str, body: str, details: str = "") -> None:
+        self._set_busy(False)
+        dialog = Adw.AlertDialog(heading=heading, body=body)
+        if details:
+            label = Gtk.Label(label=details, wrap=True, selectable=True, xalign=0)
+            label.add_css_class("monospace")
+            label.add_css_class("caption")
+            dialog.set_extra_child(label)
+        dialog.add_response("ok", "OK")
+        dialog.present(self)
+
+    def _file_row(self, f, plan, on_change) -> Gtk.Widget:
+        row = Gtk.Box(spacing=10, margin_top=4, margin_bottom=4)
+        check = Gtk.CheckButton(active=f.path in plan.selected, valign=Gtk.Align.CENTER)
+
+        def toggled(btn):
+            (plan.selected.add if btn.get_active() else plan.selected.discard)(f.path)
+            on_change()
+
+        check.connect("toggled", toggled)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        path = Gtk.Label(label=f.path, xalign=0, ellipsize=2, tooltip_text=f.path)  # 2 = middle
+        why = Gtk.Label(label=f.reason, xalign=0, wrap=True)
+        why.add_css_class("dim-label")
+        why.add_css_class("caption")
+        text.append(path)
+        text.append(why)
+        badge = Gtk.Label(label=f.confidence.capitalize(), valign=Gtk.Align.CENTER)
+        badge.add_css_class("source-badge")
+        if f.confidence == "guess":
+            badge.add_css_class("badge-unused")
+        size = Gtk.Label(label=human_size(f.size) if f.size else "", valign=Gtk.Align.CENTER, width_chars=8)
+        size.add_css_class("dim-label")
+        for w in (check, text, badge, size):
+            row.append(w)
+        return row
+
+    def _show_plan(self, analysis: uninstall.Analysis) -> None:
+        self._set_busy(False)
+        item = analysis.item
+        if analysis.blocked:
+            self._uninstall_message(f"{item.name} cannot be uninstalled from here", analysis.blocked)
+            return
+
+        dialog = Adw.Dialog(title=f"Uninstall {item.name}?", content_width=680)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14, margin_bottom=14, margin_start=18, margin_end=18)
+        keep = Gtk.CheckButton(label="Keep my settings and data", active=True)
+        cleanup_total = sum(r.size for r in analysis.cleanup)
+        noun = "runtimes" if item.source == "flatpak" else "libraries"
+        unused = Gtk.CheckButton(
+            label=f"Also remove {len(analysis.cleanup)} {noun} that become unused ({human_size(cleanup_total)})",
+            visible=bool(analysis.cleanup),
+        )
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for w in (keep, unused, details):
+            content.append(w)
+
+        freed = Gtk.Label(xalign=0, hexpand=True)
+        freed.add_css_class("heading")
+        cancel = Gtk.Button(label="Cancel")
+        go = Gtk.Button(label="Uninstall")
+        go.add_css_class("destructive-action")
+        bar = Gtk.Box(spacing=8, margin_top=10, margin_bottom=10, margin_start=18, margin_end=18)
+        for w in (freed, cancel, go):
+            bar.append(w)
+
+        view = Adw.ToolbarView(content=Gtk.ScrolledWindow(
+            child=content, propagate_natural_height=True, max_content_height=520, hscrollbar_policy=Gtk.PolicyType.NEVER
+        ))
+        view.add_top_bar(Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False))
+        view.add_bottom_bar(bar)
+        dialog.set_child(view)
+        dialog.set_default_widget(cancel)
+        current = {}
+
+        def sync() -> None:
+            plan = current["plan"]
+            freed.set_label(f"Disk space freed: about {human_size(plan.freed)}")
+            go.set_sensitive(plan.method != "files" or bool(plan.selected))
+
+        def rebuild(*_) -> None:
+            plan = analysis.plan(keep_data=keep.get_active(), remove_unused=unused.get_active())
+            current["plan"] = plan
+            while (child := details.get_first_child()) is not None:
+                details.remove(child)
+            for related in plan.also_removes:
+                details.append(Gtk.Label(label=f"Also removed, because it needs this: {related.name}", xalign=0, wrap=True))
+            if plan.cleanup:
+                names = ", ".join(r.name for r in plan.cleanup)
+                details.append(Gtk.Label(label=f"Also removed, because nothing else uses it: {names}", xalign=0, wrap=True))
+            for text in plan.warnings:
+                label = Gtk.Label(label=text, xalign=0, wrap=True)
+                label.add_css_class("dim-label")
+                details.append(label)
+            if plan.files:
+                frame = Gtk.Frame()
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=10, margin_end=10)
+                for f in plan.files:
+                    inner.append(self._file_row(f, plan, sync))
+                frame.set_child(inner)
+                details.append(frame)
+            sync()
+
+        def confirm(*_) -> None:
+            plan = current["plan"]
+            dialog.close()
+            self._run_uninstall(plan)
+
+        keep.connect("toggled", rebuild)
+        unused.connect("toggled", rebuild)
+        cancel.connect("clicked", lambda *_: dialog.close())
+        go.connect("clicked", confirm)
+        rebuild()
+        dialog.present(self)
+
+    def _run_uninstall(self, plan: uninstall.Plan) -> None:
+        self._set_busy(True, f"Uninstalling {plan.item.name}…")
+
+        def work():
+            try:
+                result = uninstall.execute(plan)
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                result = uninstall.Result(False, f"Something unexpected went wrong: {exc}")
+            GLib.idle_add(self._uninstall_done, plan, result)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _uninstall_done(self, plan: uninstall.Plan, result: uninstall.Result) -> None:
+        self._uninstall_message("Done" if result.ok else "Something went wrong", result.message, result.details)
+        self.split.set_show_sidebar(False)
+        self.start_scan()  # the list must match reality, whether or not it fully worked
 
     def _copy(self, text: str) -> None:
         try:
