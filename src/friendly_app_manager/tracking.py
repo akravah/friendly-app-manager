@@ -206,7 +206,9 @@ def _data_dirs(home: str) -> list[str]:
     return dirs
 
 
-def track(item: Item, home: str | None = None, owns: Callable[[str], bool] | None = None) -> list[TrackedFile]:
+def track(
+    item: Item, home: str | None = None, owns: Callable[[str], bool] | None = None, sizes: bool = True
+) -> list[TrackedFile]:
     """Every file we believe belongs to a manual or AppImage app, most certain first."""
     h = real_home(home)
     owns = owns or OwnedPaths()
@@ -218,7 +220,7 @@ def track(item: Item, home: str | None = None, owns: Callable[[str], bool] | Non
         if unsafe_reason(path, h, owns):
             return
         found[path] = TrackedFile(
-            path, confidence, kind, reason, path_size(path), os.path.isdir(path) and not os.path.islink(path)
+            path, confidence, kind, reason, path_size(path) if sizes else 0, os.path.isdir(path) and not os.path.islink(path)
         )
 
     entry = desktop.parse(item.desktop_file, desktop.current_langs()) if item.desktop_file else None
@@ -313,6 +315,21 @@ def _find_data(strong: set[str], weak: set[str], h: str, add) -> None:
                 add(path, "likely", "data", "Settings or saved data, named like the app")
             elif key in weak or any(key.startswith(s) and len(s) >= 5 for s in strong | weak):
                 add(path, "guess", "data", "Folder with a similar name. It may or may not belong to this app")
+
+
+def sandbox_data(item: Item, home: str | None = None, sizes: bool = True) -> list[TrackedFile]:
+    """Flatpak and Snap keep an app's data in one known folder, so this is certain, not a guess."""
+    h = real_home(home)
+    if item.source == "flatpak":
+        path, where = os.path.join(h, ".var/app", item.package), "Flatpak"
+    elif item.source == "snap":
+        path, where = os.path.join(h, "snap", item.package), "Snap"
+    else:
+        return []
+    if not os.path.isdir(path) or unsafe_reason(path, h, lambda p: False):
+        return []
+    return [TrackedFile(path, "certain", "data", f"Where {where} keeps this app's settings and saved data",
+                        path_size(path) if sizes else 0, True)]
 
 
 def user_data(

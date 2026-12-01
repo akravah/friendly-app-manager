@@ -67,7 +67,7 @@ what goes, what else goes with it, and how much disk space you get back. Nothing
 
 - **Keep my settings and data** is on by default.
 - **Also remove libraries that become unused** shows exactly which ones, and is off by default.
-- Apps from software packages show what they keep in your home folder (Steam's 13 GB in `~/.steam`, for example), count it in their size, and call themselves by the name in their own menu entry ("Steam", not the package's "Install Steam"). That data stays unless you untick "Keep my settings and data" or tick it yourself, and it goes to the Trash first. **Keep the app installed and only delete its data** is the partial uninstall (`--data-only` on the command line).
+- Every app (software package, Flatpak, Snap, AppImage or manual) shows what it keeps in your home folder (Steam's 13 GB in `~/.steam`, for example), count it in their size, and call themselves by the name in their own menu entry ("Steam", not the package's "Install Steam"). That data stays unless you untick "Keep my settings and data" or tick it yourself, and it goes to the Trash first. **Keep the app installed and only delete its data** is the partial uninstall (`--data-only` on the command line), available for package, Flatpak and Snap apps; manual apps list their files individually.
 - **System** items are locked. A **library** that an installed app needs is locked too; unused ones can go.
 - If removing something would also remove other software, you are told which, and if that would take part of the
   base system with it, the uninstall is locked.

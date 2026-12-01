@@ -86,7 +86,7 @@ class Analysis:
         warnings = plan.warnings
         if self.running:
             warnings.append("This app looks like it is open right now. Close it before uninstalling.")
-        if keep_app and item.source == "apt" and self.files:
+        if keep_app and item.source in ("apt", "flatpak", "snap") and self.files:
             plan.method = "files"
             plan.files = list(self.files)
             plan.selected = tracking.default_selected(self.files, keep_data=False, include_guesses=include_guesses)
@@ -245,6 +245,10 @@ def analyze(
     elif item.source == "flatpak":
         a.data_size = tracking.path_size(os.path.join(h, ".var/app", item.package))
         if item.tab == "apps":
+            a.files = tracking.sandbox_data(item, h, sizes=False)
+            for f in a.files:
+                f.size = a.data_size
+        if item.tab == "apps":
             a.cleanup = [
                 Related(rt.package, rt.name, rt.size)
                 for rt in inv.items
@@ -252,6 +256,10 @@ def analyze(
             ]
     elif item.source == "snap":
         a.data_size = tracking.path_size(os.path.join(h, "snap", item.package))
+        if item.tab == "apps":
+            a.files = tracking.sandbox_data(item, h, sizes=False)
+            for f in a.files:
+                f.size = a.data_size
     else:
         a.files = tracking.track(item, h, owns)
         target = tracking.launcher_target(item)
@@ -344,7 +352,7 @@ def _remove_files(plan: Plan, home: str | None, owns, runner, use_trash: bool) -
     if errors:
         return Result(False, f"Some files could not be removed ({summary}).", "\n".join(errors))
     note = " Empty the Trash to get the space back." if trashed else ""
-    if plan.item.source == "apt":  # data-only removal: the program is still there
+    if plan.item.source in ("apt", "flatpak", "snap"):  # data-only removal: the program is still there
         return Result(True, f"The selected files of {plan.item.name} were removed ({summary}). The app itself is still installed.{note}")
     return Result(True, f"{plan.item.name} was removed ({summary}).{note}")
 

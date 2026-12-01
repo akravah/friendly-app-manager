@@ -517,7 +517,7 @@ class Window(Adw.ApplicationWindow):
         dialog = Adw.Dialog(title=f"Uninstall {item.name}?", content_width=680)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14, margin_bottom=14, margin_start=18, margin_end=18)
         partial = Gtk.CheckButton(
-            label="Keep the app installed and only delete its data", visible=item.source == "apt" and bool(analysis.files)
+            label="Keep the app installed and only delete its data", visible=item.source in ("apt", "flatpak", "snap") and bool(analysis.files)
         )
         keep = Gtk.CheckButton(label="Keep my settings and data", active=True)
         cleanup_total = sum(r.size for r in analysis.cleanup)

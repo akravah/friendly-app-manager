@@ -38,24 +38,39 @@ def attach_user_data(items: list[Item], home: str | None = None) -> None:
     so sizes come from the last measurement and `measure_user_data` refreshes them afterwards.
     """
     sizes = _load_sizes()
+    no_owner = lambda p: False  # noqa: E731 - these are home-folder paths, so skip reading dpkg's lists
     for item in items:
-        if item.source != "apt" or item.tab != "apps":
+        if item.tab != "apps":
             continue
-        # these are all paths in the home folder, which no package owns, so skip reading dpkg's lists
-        files = [f for f in tracking.user_data(item, home, owns=lambda p: False, sizes=False) if f.confidence != "guess"]
+        if item.source == "apt":
+            files = tracking.user_data(item, home, owns=no_owner, sizes=False)
+        elif item.source in ("flatpak", "snap"):
+            files = tracking.sandbox_data(item, home, sizes=False)
+        else:  # manual and AppImage: the program has no package size, so its folder is measured too
+            tracked = tracking.track(item, home, owns=no_owner, sizes=False)
+            program = next((f.path for f in tracked if f.kind == "program"), "")
+            if program:
+                item.extra["program_path"] = program
+                item.size = item.size or sizes.get(program, 0)
+            files = [f for f in tracked if f.kind == "data"]
+        files = [f for f in files if f.confidence != "guess"]
         if files:
             item.extra["data"] = [{"path": f.path, "size": sizes.get(f.path, 0)} for f in files]
 
 
 def measure_user_data(items: list[Item]) -> bool:
     """Measure the data folders found by `attach_user_data`. Returns True if any size changed."""
-    paths = sorted({d["path"] for i in items for d in i.extra.get("data", [])})
+    paths = sorted({d["path"] for i in items for d in i.extra.get("data", [])}
+                   | {i.extra["program_path"] for i in items if i.extra.get("program_path")})
     if not paths:
         return False
     with ThreadPoolExecutor(8) as pool:  # directory walks mostly wait on the disk, so threads help
         sizes = dict(zip(paths, pool.map(tracking.path_size, paths)))
     changed = False
     for item in items:
+        program = item.extra.get("program_path")
+        if program and item.size != sizes[program]:
+            item.size, changed = sizes[program], True
         for d in item.extra.get("data", []):
             if d["size"] != sizes[d["path"]]:
                 d["size"] = sizes[d["path"]]
