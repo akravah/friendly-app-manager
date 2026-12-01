@@ -100,6 +100,13 @@ class Analysis:
                 if keep_data
                 else "System-wide settings (in /etc) are deleted too. Files in your home folder are never touched by the package manager."
             )
+            if self.files:
+                plan.files = list(self.files)
+                plan.selected = tracking.default_selected(self.files, keep_data, include_guesses)
+                warnings.append(
+                    "This app also keeps files in your home folder, listed below. They stay unless you tick them "
+                    "or untick \"Keep my settings and data\". Deleted ones go to the Trash first."
+                )
         elif item.source == "flatpak":
             plan.can_clean_unused = bool(self.cleanup)
             plan.cleanup = list(self.cleanup) if remove_unused else []
@@ -224,6 +231,8 @@ def analyze(
 
     if item.source == "apt":
         _analyze_apt(a, inv, runner)
+        if item.tab == "apps" and not a.blocked:
+            a.files = tracking.user_data(item, h, owns)
     elif item.source == "flatpak":
         a.data_size = tracking.path_size(os.path.join(h, ".var/app", item.package))
         if item.tab == "apps":
@@ -344,6 +353,11 @@ def execute(
         code, out = runner(step)
         if code != 0:
             return Result(False, _friendly_failure(step, code, out), out)
+    if plan.selected:  # files in the home folder that the user ticked; the program itself is already gone
+        extra = _remove_files(plan, home, owns, runner, use_trash)
+        if not extra.ok:
+            return Result(False, f"{plan.item.name} was uninstalled, but some of its files could not be removed.", extra.details or extra.message)
+        return Result(True, f"{plan.item.name} was uninstalled, and the files you ticked were removed (moved to the Trash where possible).")
     return Result(True, f"{plan.item.name} was uninstalled.")
 
 

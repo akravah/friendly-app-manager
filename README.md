@@ -67,6 +67,7 @@ what goes, what else goes with it, and how much disk space you get back. Nothing
 
 - **Keep my settings and data** is on by default.
 - **Also remove libraries that become unused** shows exactly which ones, and is off by default.
+- Apps from software packages also list what they keep in your home folder (Steam's 13 GB in `~/.steam`, for example). It stays unless you untick "Keep my settings and data" or tick it yourself, and it goes to the Trash first.
 - **System** items are locked. A **library** that an installed app needs is locked too; unused ones can go.
 - If removing something would also remove other software, you are told which, and if that would take part of the
   base system with it, the uninstall is locked.

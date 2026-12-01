@@ -284,7 +284,17 @@ def track(item: Item, home: str | None = None, owns: Callable[[str], bool] | Non
               _norm(os.path.basename(root)) if root else ""}
     if item.source == "appimage":
         strong.add(_norm(item.package.rsplit(".", 1)[0]))
-    weak = {_norm(item.name)}
+    _find_data(strong, {_norm(item.name)}, h, add)
+    return _ranked(found)
+
+
+def _ranked(found: dict[str, TrackedFile]) -> list[TrackedFile]:
+    order = {"certain": 0, "likely": 1, "guess": 2}
+    return sorted(found.values(), key=lambda f: (order[f.confidence], f.kind != "program", f.path))
+
+
+def _find_data(strong: set[str], weak: set[str], h: str, add) -> None:
+    """Settings and saved data in the home folder, matched by name only (so never "certain")."""
     strong = {s for s in strong if len(s) >= 3 and s not in _GENERIC_NAMES}
     weak = {w for w in weak if len(w) >= 3 and w not in _GENERIC_NAMES} - strong
     for folder in _data_dirs(h):
@@ -304,8 +314,26 @@ def track(item: Item, home: str | None = None, owns: Callable[[str], bool] | Non
             elif key in weak or any(key.startswith(s) and len(s) >= 5 for s in strong | weak):
                 add(path, "guess", "data", "Folder with a similar name. It may or may not belong to this app")
 
-    order = {"certain": 0, "likely": 1, "guess": 2}
-    return sorted(found.values(), key=lambda f: (order[f.confidence], f.kind != "program", f.path))
+
+def user_data(item: Item, home: str | None = None, owns: Callable[[str], bool] | None = None) -> list[TrackedFile]:
+    """What a package-installed app keeps in the home folder (settings, downloaded game libraries, ...).
+
+    The package manager never touches these, so without this an app like Steam looks like a 129 KB
+    installer while 12 GB sits in ~/.steam.
+    """
+    h = real_home(home)
+    owns = owns or OwnedPaths()
+    found: dict[str, TrackedFile] = {}
+
+    def add(path: str, confidence: str, kind: str, reason: str) -> None:
+        if path in found or unsafe_reason(path, h, owns):
+            return
+        found[path] = TrackedFile(path, confidence, kind, reason, path_size(path), os.path.isdir(path) and not os.path.islink(path))
+
+    target = os.path.basename(launcher_target(item))
+    names = {_norm(target), _norm(item.package.split(":")[0]), _norm(os.path.basename(item.desktop_file).removesuffix(".desktop"))}
+    _find_data(names, {_norm(item.name)}, h, add)
+    return _ranked(found)
 
 
 def launcher_target(item: Item) -> str:

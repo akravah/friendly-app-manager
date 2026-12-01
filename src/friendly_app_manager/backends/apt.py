@@ -277,6 +277,54 @@ def scan() -> tuple[list[Item], Owned]:
     return items, owned
 
 
+_PROGRAM_DIRS = ("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/games/")
+_LIB_DIRS = ("/usr/lib/", "/lib/")
+_NOISE = ("/usr/share/doc/", "/usr/share/man/", "/usr/share/locale/", "/usr/share/lintian/", "/usr/share/bug/",
+          "/usr/share/info/", "/usr/share/common-licenses/", "/usr/share/menu/")
+
+
+def main_path(package: str, info_dir: str = "/var/lib/dpkg/info") -> str:
+    """The most useful single path to show for a package: its program, else its library, else its folder.
+
+    Read from dpkg's own file list, so it costs one small file read ("" when nothing sensible is found).
+    """
+    base = package.split(":")[0]
+    lists = [Path(info_dir) / f"{name}.list" for name in (package, base)]
+    lists += sorted(Path(info_dir).glob(f"{base}:*.list"))  # multiarch packages are listed as name:arch
+    try:
+        source = next(path for path in lists if path.exists())
+        listed = [line for line in source.read_text(errors="replace").splitlines() if line.strip()]
+    except (StopIteration, OSError):
+        return ""
+    files = [p for p in listed if not os.path.isdir(p)]
+    wanted = [p for p in files if not p.startswith(_NOISE) and not p.startswith("/etc/")]
+    name_of = lambda p: os.path.basename(p)  # noqa: E731
+
+    programs = [p for p in wanted if p.startswith(_PROGRAM_DIRS) and name_of(p)[:1].isalnum()]
+    exact = [p for p in programs if name_of(p) == base]
+    if exact or len(programs) == 1:
+        return (exact or programs)[0]
+    if programs and len({os.path.dirname(p) for p in programs}) == 1:
+        return os.path.dirname(programs[0])  # many programs in one folder, e.g. coreutils in /usr/bin
+
+    stem = re.sub(r"[-.]?\d+$", "", base)  # libc6 -> libc, libx11-6 -> libx11
+    libs = [p for p in wanted if p.startswith(_LIB_DIRS) and ".so" in name_of(p)]
+    libs.sort(key=lambda p: (not name_of(p).startswith(stem + ".so"), p.count("/"), len(p), p))
+    if libs:
+        return libs[0]
+    for folder in (f"/usr/share/{base}", f"/usr/lib/{base}", f"/etc/{base}"):
+        if any(p.startswith(folder + "/") for p in listed):
+            return folder
+    if wanted:
+        common = os.path.commonpath(wanted)
+        if common.count("/") >= 3:  # e.g. /usr/share/fonts/truetype/lato, not just /usr/share
+            return common
+    doc = f"/usr/share/doc/{base}"
+    if any(p.startswith(doc + "/") for p in listed):
+        return doc
+    return sorted(files)[0] if files else ""
+
+
 def package_files(package: str) -> list[str]:
     """Every file an installed package put on the disk (files only, no directories)."""
     out = run(["dpkg-query", "-L", package])

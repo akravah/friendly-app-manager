@@ -17,12 +17,21 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import cache, uninstall  # noqa: E402
+from . import cache, tracking, uninstall  # noqa: E402
+from .backends import apt  # noqa: E402
 from .inventory import scan_all  # noqa: E402
 from .models import SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
 from .search import search  # noqa: E402
 
 APP_ID = "org.akravah.FriendlyAppManager"
+
+SORTS = [
+    ("best", "Best match"),
+    ("az", "Name (A to Z)"),
+    ("za", "Name (Z to A)"),
+    ("big", "Size (largest first)"),
+    ("small", "Size (smallest first)"),
+]
 
 CSS = """
 .source-badge { padding: 1px 9px; border-radius: 99px; font-size: smaller;
@@ -111,6 +120,7 @@ class Window(Adw.ApplicationWindow):
         self.filter_tabs = set(TABS)
         self.filter_sources = set(SOURCE_LABELS)
         self.only_unused = False
+        self.sort_mode = "best"
 
         self.stores = {t: Gio.ListStore.new(ItemObj) for t in TABS}
         self.results_store = Gio.ListStore.new(ItemObj)
@@ -157,27 +167,34 @@ class Window(Adw.ApplicationWindow):
 
         self.entry = Gtk.SearchEntry(hexpand=True, placeholder_text="Search everything installed…")
         self.entry.connect("search-changed", lambda *_: self.run_search())
-        filters = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text="Choose where to search", popover=self._filter_popover())
+        # Sort and filter live in a panel under the search bar (not a pop-up), so it stays put for screenshots.
+        self.filter_btn = Gtk.ToggleButton(icon_name="view-more-symbolic", tooltip_text="Sort and filter")
         bar = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
         bar.append(self.entry)
-        bar.append(filters)
+        bar.append(self.filter_btn)
+        self.filter_panel = Gtk.Revealer(child=self._filter_panel(), transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.filter_btn.bind_property("active", self.filter_panel, "reveal-child", GObject.BindingFlags.SYNC_CREATE)
 
         # Actions for the selected item live under the search bar, so they never scroll out of sight.
         self.current: Item | None = None
-        self.selected_name = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)  # 3 = end
+        self.current_path = ""  # what Copy path / Show in Files use for the selected item
+        self.selected_name = Gtk.Label(xalign=0, ellipsize=3, max_width_chars=24)  # 3 = end
         self.selected_name.add_css_class("heading")
         self.copy_btn = Gtk.Button(label="Copy path")
-        self.copy_btn.connect("clicked", lambda *_: self._copy(self.current.location))
+        self.copy_btn.connect("clicked", lambda *_: self._copy(self.current_path))
         self.show_btn = Gtk.Button(label="Show in Files")
-        self.show_btn.connect("clicked", lambda *_: self._reveal(self.current.location))
+        self.show_btn.connect("clicked", lambda *_: self._reveal(self.current_path))
         self.remove_btn = Gtk.Button(label="Uninstall…")
         self.remove_btn.add_css_class("destructive-action")
         self.remove_btn.connect("clicked", lambda *_: self.start_uninstall(self.current))
         self.close_btn = Gtk.Button(label="Close")
         self.close_btn.connect("clicked", lambda *_: self.split.set_show_sidebar(False))
-        actions = Gtk.Box(spacing=6, margin_bottom=6, margin_start=12, margin_end=12)
-        for w in (self.selected_name, self.copy_btn, self.show_btn, self.remove_btn, self.close_btn):
-            actions.append(w)
+        buttons = Gtk.Box(spacing=6)
+        for w in (self.copy_btn, self.show_btn, self.remove_btn, self.close_btn):
+            buttons.append(w)
+        actions = Gtk.CenterBox(margin_bottom=6, margin_start=12, margin_end=12)
+        actions.set_start_widget(self.selected_name)
+        actions.set_center_widget(buttons)  # buttons in the middle, the item's name on the left
         self.actions = Gtk.Revealer(child=actions, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.split.connect("notify::show-sidebar", lambda *_: self.actions.set_reveal_child(self.split.get_show_sidebar()))
 
@@ -188,6 +205,7 @@ class Window(Adw.ApplicationWindow):
         view = Adw.ToolbarView(content=self.split)
         view.add_top_bar(header)
         view.add_top_bar(bar)
+        view.add_top_bar(self.filter_panel)
         view.add_top_bar(self.actions)
         view.add_bottom_bar(self.status)
         self.set_content(view)
@@ -212,33 +230,53 @@ class Window(Adw.ApplicationWindow):
         page.append(self._list_view(self.stores[tab], tab))
         return page
 
-    def _filter_popover(self) -> Gtk.Popover:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
+    def _filter_panel(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_bottom=10, margin_start=12, margin_end=12)
 
-        def heading(text):
-            label = Gtk.Label(label=text, xalign=0, margin_top=6)
+        def line(title: str, widget: Gtk.Widget) -> None:
+            label = Gtk.Label(label=title, xalign=0, valign=Gtk.Align.START, width_chars=14, margin_top=4)
             label.add_css_class("heading")
-            box.append(label)
+            row = Gtk.Box(spacing=12)
+            row.append(label)
+            row.append(widget)
+            box.append(row)
 
-        def check(label, active, on_toggle):
-            btn = Gtk.CheckButton(label=label, active=active)
-            btn.connect("toggled", lambda b: (on_toggle(b.get_active()), self.run_search()))
-            box.append(btn)
+        def checks(options, collection) -> Gtk.FlowBox:
+            flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=8, column_spacing=14, hexpand=True)
+            for key, label in options:
+                btn = Gtk.CheckButton(label=label, active=True)
 
-        def toggle(collection, key):
-            def inner(active):
-                (collection.add if active else collection.discard)(key)
-            return inner
+                def toggled(b, key=key):
+                    (collection.add if b.get_active() else collection.discard)(key)
+                    self.run_search()
 
-        heading("Search in")
-        for tab in TABS:
-            check(TAB_TITLES[tab], True, toggle(self.filter_tabs, tab))
-        heading("Installed with")
-        for source, label in SOURCE_LABELS.items():
-            check(label, True, toggle(self.filter_sources, source))
-        heading("Only")
-        check("Things nothing needs (unused)", False, lambda a: setattr(self, "only_unused", a))
-        return Gtk.Popover(child=box)
+                btn.connect("toggled", toggled)
+                flow.append(btn)
+            return flow
+
+        self.sort_menu = Gtk.DropDown.new_from_strings([label for _key, label in SORTS])
+        self.sort_menu.connect("notify::selected", self._sort_changed)
+        line("Sort by", self.sort_menu)
+        line("Search in", checks([(t, TAB_TITLES[t]) for t in TABS], self.filter_tabs))
+        line("Installed with", checks(list(SOURCE_LABELS.items()), self.filter_sources))
+        unused = Gtk.ToggleButton(label="Only things nothing needs", halign=Gtk.Align.START,
+                                  tooltip_text="Show only software that nothing else depends on, so it is safe to remove")
+        unused.connect("toggled", lambda b: (setattr(self, "only_unused", b.get_active()), self.run_search()))
+        line("Show", unused)
+        return box
+
+    def _sort_changed(self, *_) -> None:
+        self.sort_mode = SORTS[self.sort_menu.get_selected()][0]
+        self.populate(self.inv)
+
+    def _sorted(self, items: list[Item], searching: bool) -> list[Item]:
+        mode = self.sort_mode
+        if mode == "best" and searching:
+            return list(items)  # the search already put the best match first
+        if mode in ("big", "small"):
+            known = sorted((i for i in items if i.size > 0), key=lambda i: i.size, reverse=mode == "big")
+            return known + sorted((i for i in items if i.size <= 0), key=lambda i: i.name.lower())  # unknown sizes last
+        return sorted(items, key=lambda i: i.name.lower(), reverse=mode == "za")
 
     # ---------- data
     def start_scan(self) -> None:
@@ -275,7 +313,7 @@ class Window(Adw.ApplicationWindow):
     def populate(self, inv: cache.Inventory) -> None:
         self.inv = inv
         by_tab: dict[str, list[Item]] = {t: [] for t in TABS}
-        for item in sorted(inv.items, key=lambda i: i.name.lower()):
+        for item in self._sorted(inv.items, False):
             by_tab[item.tab].append(item)
         for tab in TABS:
             store = self.stores[tab]
@@ -296,7 +334,7 @@ class Window(Adw.ApplicationWindow):
             self.switcher.set_sensitive(True)
             return
         pool = [i for i in self.inv.items if i.unused] if self.only_unused else self.inv.items
-        results = search(pool, query, self.filter_tabs, self.filter_sources)
+        results = self._sorted(search(pool, query, self.filter_tabs, self.filter_sources), True)
         self.results_store.splice(0, self.results_store.get_n_items(), [ItemObj(i) for i in results[:2000]])
         self.results_stack.set_visible_child_name("list" if results else "empty")
         self.main_stack.set_visible_child_name("results")
@@ -337,8 +375,9 @@ class Window(Adw.ApplicationWindow):
         if item.version:
             row("Version", item.version)
         row("Size", human_size(item.size))
-        if item.location:
-            row("Location", item.location)
+        path = item.location or (apt.main_path(item.package) if item.source == "apt" else "")
+        if path:
+            row("Location", path)
         elif item.source == "apt":
             row("Location", "Managed by the system package manager")
         if item.package and item.package != item.name:
@@ -361,11 +400,31 @@ class Window(Adw.ApplicationWindow):
         box.append(group)
 
         self.current = item
+        self.current_path = path
         self.selected_name.set_label(item.name)
-        self.copy_btn.set_visible(bool(item.location))
-        self.show_btn.set_visible(bool(item.location))
-        self.remove_btn.set_visible(item.tab != "system")
+        self.copy_btn.set_visible(bool(path))
+        self.show_btn.set_visible(bool(path))
+        self.remove_btn.set_visible(item.tab != "system")  # system items are read-only, but still show where they live
         self.split.set_show_sidebar(True)
+        if item.source == "apt" and item.tab == "apps":
+            threading.Thread(target=self._load_user_data, args=(item, group), daemon=True).start()
+
+    def _load_user_data(self, item: Item, group: Adw.PreferencesGroup) -> None:
+        try:
+            files = [f for f in tracking.user_data(item) if f.confidence != "guess"]
+        except Exception:  # noqa: BLE001 - an extra row is not worth an error message
+            return
+        if files:
+            GLib.idle_add(self._show_user_data, item, group, files)
+
+    def _show_user_data(self, item: Item, group: Adw.PreferencesGroup, files) -> None:
+        if self.current is not item:  # the user already clicked something else
+            return
+        text = "\n".join(f"{f.path}  ({human_size(f.size)})" for f in files)
+        row = Adw.ActionRow(title="Your files", subtitle=text, subtitle_lines=0, subtitle_selectable=True)
+        row.set_use_markup(False)
+        row.add_css_class("property")
+        group.add(row)
 
     # ---------- uninstall
     def _set_busy(self, busy: bool, message: str = "") -> None:
@@ -557,7 +616,6 @@ class App(Adw.Application):
             from gi.repository import Gdk
 
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-            Gtk.Window.set_default_icon_name(APP_ID)
             win = Window(self)
             cached = cache.load()
             if cached:
