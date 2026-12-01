@@ -162,6 +162,25 @@ class Window(Adw.ApplicationWindow):
         bar.append(self.entry)
         bar.append(filters)
 
+        # Actions for the selected item live under the search bar, so they never scroll out of sight.
+        self.current: Item | None = None
+        self.selected_name = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)  # 3 = end
+        self.selected_name.add_css_class("heading")
+        self.copy_btn = Gtk.Button(label="Copy path")
+        self.copy_btn.connect("clicked", lambda *_: self._copy(self.current.location))
+        self.show_btn = Gtk.Button(label="Show in Files")
+        self.show_btn.connect("clicked", lambda *_: self._reveal(self.current.location))
+        self.remove_btn = Gtk.Button(label="Uninstall…")
+        self.remove_btn.add_css_class("destructive-action")
+        self.remove_btn.connect("clicked", lambda *_: self.start_uninstall(self.current))
+        self.close_btn = Gtk.Button(label="Close")
+        self.close_btn.connect("clicked", lambda *_: self.split.set_show_sidebar(False))
+        actions = Gtk.Box(spacing=6, margin_bottom=6, margin_start=12, margin_end=12)
+        for w in (self.selected_name, self.copy_btn, self.show_btn, self.remove_btn, self.close_btn):
+            actions.append(w)
+        self.actions = Gtk.Revealer(child=actions, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.split.connect("notify::show-sidebar", lambda *_: self.actions.set_reveal_child(self.split.get_show_sidebar()))
+
         self.status = Gtk.Label(xalign=0, margin_start=12, margin_top=4, margin_bottom=4)
         self.status.add_css_class("dim-label")
         self.status.add_css_class("caption")
@@ -169,6 +188,7 @@ class Window(Adw.ApplicationWindow):
         view = Adw.ToolbarView(content=self.split)
         view.add_top_bar(header)
         view.add_top_bar(bar)
+        view.add_top_bar(self.actions)
         view.add_bottom_bar(self.status)
         self.set_content(view)
 
@@ -340,23 +360,11 @@ class Window(Adw.ApplicationWindow):
             row("Locked", "Part of your base system, so it cannot be uninstalled here.")
         box.append(group)
 
-        actions = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=6)
-        if item.location:
-            copy = Gtk.Button(label="Copy path")
-            copy.connect("clicked", lambda *_: self._copy(item.location))
-            actions.append(copy)
-            show = Gtk.Button(label="Show in Files")
-            show.connect("clicked", lambda *_: self._reveal(item.location))
-            actions.append(show)
-        close = Gtk.Button(label="Close")
-        close.connect("clicked", lambda *_: self.split.set_show_sidebar(False))
-        actions.append(close)
-        box.append(actions)
-        if item.tab != "system":
-            remove = Gtk.Button(label="Uninstall…", halign=Gtk.Align.CENTER, margin_top=6)
-            remove.add_css_class("destructive-action")
-            remove.connect("clicked", lambda *_: self.start_uninstall(item))
-            box.append(remove)
+        self.current = item
+        self.selected_name.set_label(item.name)
+        self.copy_btn.set_visible(bool(item.location))
+        self.show_btn.set_visible(bool(item.location))
+        self.remove_btn.set_visible(item.tab != "system")
         self.split.set_show_sidebar(True)
 
     # ---------- uninstall
@@ -364,6 +372,7 @@ class Window(Adw.ApplicationWindow):
         self.busy = busy
         self.refresh_btn.set_sensitive(not busy and not self.scanning)
         self.split.set_sensitive(not busy)
+        self.actions.set_sensitive(not busy)
         if busy:
             self.spinner.start()
             self.status.set_label(message)
