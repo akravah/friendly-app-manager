@@ -20,6 +20,13 @@ The window must run on the **system** Python, which ships the GTK bindings. The 
 user, checks the base system is locked, and really uninstalls a small package. Run it after touching a package-manager backend.
 Unit tests use real command output as fixtures (see `tests/test_rpm_pacman.py`); add yours the same way.
 
+## The wiki
+
+`wiki/` holds what the code does not say: how each package manager really behaves, why a rule exists, what was tried and failed.
+Start at `wiki/index.md`. It is kept up to date by an LLM following the rules in `wiki/CLAUDE.md`, and reviewed in pull requests like code.
+If you learn something non-obvious (a package manager quirk, a failure on your distribution), add the real output to `wiki/raw/`
+and update the pages it touches. `python3 scripts/wiki_lint.py` (also run by `pytest`) checks that links, sources and the index are consistent.
+
 ## Ground rules
 
 - **Anything that deletes files must be conservative.** Deletion is allowed only through `tracking.unsafe_reason`,

@@ -1,0 +1,18 @@
+# Output of the "distros" job (scripts/test-distros.sh) in GitHub Actions run 46697559157, commit 923a4bf, 2026-12-01.
+# Filtered to the result lines and image digests; nothing else was changed.
+=== fedora (fedora:latest)
+Digest: sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+  ok: scan, list, preview as a normal user
+  ok: the base system is locked
+  ok: real uninstall
+=== arch (archlinux:latest)
+Digest: sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7
+  ok: scan, list, preview as a normal user
+  ok: the base system is locked
+  ok: real uninstall
+=== opensuse (opensuse/tumbleweed:latest)
+Digest: sha256:de198006bb92ea500f18a3b34fc8d06f2aab019e0eeb42f0963e002633ab2f4f
+  ok: scan, list, preview as a normal user
+  ok: the base system is locked
+  ok: real uninstall
+All good.
