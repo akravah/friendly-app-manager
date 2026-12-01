@@ -3,7 +3,7 @@
 One clear list of **everything installed on your Linux system**, no matter how it got there.
 Built for people switching from Windows who miss the Control Panel's "Apps & features".
 
-> **Status: v0.3.** You can see, search and uninstall. Uninstall is tested with simulated package managers and
+> **Status: v0.4.** You can see, search, uninstall, and install it as a normal menu application. Uninstall is tested with simulated package managers and
 > a real end-to-end run for manual apps; the password-protected apt/Snap/Flatpak steps have not yet been
 > exercised on a real removal. Try it on something you don't mind losing first.
 
@@ -19,14 +19,21 @@ files mixed together. Apps installed by hand don't show up at all. This tool:
 - Has one search bar that covers every tab, with filters to narrow it down.
 - Uninstalls apps from every source, and shows exactly what will go before it does anything.
 
-## Run it
-
-Needs Debian/Ubuntu (or derivative), Python 3.10+, GTK 4 and libadwaita. Use the **system** Python,
-which ships the GTK bindings (`python3-gi`, `gir1.2-adw-1`):
+## Install it
 
 ```sh
 git clone https://github.com/akravah/friendly-app-manager
 cd friendly-app-manager
+./install.sh            # for you only, no password; adds "Friendly App Manager" to your applications menu
+./install.sh --uninstall
+```
+
+Needs Debian/Ubuntu (or derivative), Python 3.10+, GTK 4 and libadwaita (`python3-gi`, `gir1.2-adw-1`).
+The window always runs on the **system** Python, which ships the GTK bindings.
+
+To run straight from the source folder instead:
+
+```sh
 PYTHONPATH=src /usr/bin/python3 -m friendly_app_manager.gui
 ```
 
@@ -93,8 +100,9 @@ are locked with a pointer to their own uninstaller. A menu entry whose program i
 1. **v0.1** read-only inventory with Libraries tab and search
 2. **v0.2** uninstall for apt, Flatpak and Snap, with options to keep settings/data and to remove libraries that become unused
 3. **v0.3** uninstall for manually installed apps, listing every file we think belongs to it with a confidence level,
-   and warning before deleting (this release)
-4. Next: packaging (.deb / Flatpak / AppImage), detect manual installs that have no menu entry, list pip/npm/cargo tools
+   and warning before deleting
+4. **v0.4** `install.sh`: menu entry, icon and terminal command for the current user (this release)
+5. Next: packaging (.deb / Flatpak / AppImage), detect manual installs that have no menu entry, list pip/npm/cargo tools
 
 ## Develop
 

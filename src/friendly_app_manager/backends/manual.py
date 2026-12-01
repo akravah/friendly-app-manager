@@ -1,7 +1,6 @@
 """Untracked apps: menu launchers that no package manager owns (best effort).
 
-This is detection only. Mapping out every file of such an app, with a confidence level
-for each, comes with the uninstall release.
+This only detects them. Mapping out their files, with a confidence level for each, is `tracking.py`.
 """
 
 from __future__ import annotations

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Friendly App Manager
+GenericName=Installed Software
+Comment=See, search and uninstall everything installed on your computer
+Exec=@BIN@/friendly-app-manager-gui
+Icon=org.akravah.FriendlyAppManager
+Terminal=false
+Categories=System;PackageManager;GTK;
+Keywords=uninstall;remove;programs;apps;control panel;add or remove programs;software;libraries;
+StartupWMClass=org.akravah.FriendlyAppManager
+StartupNotify=true

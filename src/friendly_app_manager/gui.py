@@ -548,6 +548,7 @@ class App(Adw.Application):
             from gi.repository import Gdk
 
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            Gtk.Window.set_default_icon_name(APP_ID)
             win = Window(self)
             cached = cache.load()
             if cached:
