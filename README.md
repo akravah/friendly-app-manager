@@ -27,10 +27,15 @@ Built for people switching from Windows. Licensed GPL-3.0-or-later. Forks and co
 
 ## Install
 
-Needs Debian or Ubuntu (or a derivative), Python 3.10+, GTK 4 and libadwaita.
+Works on any Linux with Python 3.10+, GTK 4 and libadwaita. Package-manager support (the full list of installed packages, the Libraries and
+System tabs, and uninstalling packages) is for Debian, Ubuntu and their derivatives so far. On other distributions you get Flatpak, Snap,
+AppImage and manually installed apps; support for `dnf`, `pacman` and others is welcome as contributions.
 
 ```sh
-sudo apt install python3-gi gir1.2-adw-1       # if not already installed
+# install the GTK bindings first if they are missing:
+sudo apt install python3-gi gir1.2-adw-1       # Debian, Ubuntu, Mint, ...
+sudo dnf install python3-gobject libadwaita    # Fedora
+sudo pacman -S python-gobject libadwaita       # Arch
 git clone https://github.com/akravah/friendly-app-manager
 cd friendly-app-manager
 ./install.sh                                    # for you only, no password; adds it to your applications menu
@@ -107,7 +112,7 @@ are measured in the background after the window opens and remembered for the nex
 
 ## Limits
 
-- Debian-family systems only so far. Other distributions are welcome as contributions.
+- Software-package support (apt) is Debian-family only so far. On other distributions the app runs, but shows only Flatpak, Snap, AppImage and manual apps.
 - Manual installs are detected from their menu launcher. Installs with no launcher aren't found yet.
 - pip / npm / cargo tools aren't listed yet.
 - For Python (pip) programs we remove their launcher and script and tell you the `pip uninstall` command for the rest.

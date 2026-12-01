@@ -22,7 +22,7 @@ fi
 
 # The window needs the system Python, which ships the GTK bindings; a Python in /usr/local does not have them.
 if ! /usr/bin/python3 -c 'import gi; gi.require_version("Adw", "1")' 2>/dev/null; then
-    echo "Missing GTK 4 / libadwaita bindings. On Debian/Ubuntu: sudo apt install python3-gi gir1.2-adw-1" >&2
+    echo "Missing GTK 4 / libadwaita bindings. Debian/Ubuntu: sudo apt install python3-gi gir1.2-adw-1 | Fedora: sudo dnf install python3-gobject libadwaita | Arch: sudo pacman -S python-gobject libadwaita" >&2
     exit 1
 fi
 
