@@ -20,7 +20,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 from . import cache, uninstall  # noqa: E402
 from .backends import managers  # noqa: E402
 from .inventory import measure_user_data, scan_all  # noqa: E402
-from .models import NATIVE_SOURCES, SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
+from .models import DEFAULT_SEARCH_TABS, NATIVE_SOURCES, SOURCE_LABELS, TAB_TITLES, TABS, Item, human_size  # noqa: E402
 from .search import search  # noqa: E402
 
 APP_ID = "org.akravah.FriendlyAppManager"
@@ -44,12 +44,15 @@ FALLBACK_ICONS = {
     "cli": "utilities-terminal-symbolic",
     "libraries": "package-x-generic-symbolic",
     "system": "preferences-system-symbolic",
+    "leftovers": "edit-delete-symbolic",
 }
 
 TAB_NOTES = {
     "libraries": "Building blocks that apps need to run. Most people can ignore this tab. "
     "Items marked \"unused\" are not needed by anything.",
     "system": "Your base system. It keeps the computer working, so it is read-only here.",
+    "leftovers": "Shortcuts whose program is gone, usually left behind by an app that was deleted by hand. "
+    "They are not apps, and removing one only deletes the shortcut.",
 }
 
 
@@ -117,7 +120,7 @@ class Window(Adw.ApplicationWindow):
         self.inv = cache.Inventory()
         self.scanning = False
         self.busy = False  # checking or running an uninstall
-        self.filter_tabs = set(TABS)
+        self.filter_tabs = set(DEFAULT_SEARCH_TABS)  # leftover shortcuts only when asked for, so they never pose as the app
         self.filter_sources = set(SOURCE_LABELS)
         self.only_unused = False
         self.sort_mode = "best"
@@ -348,6 +351,7 @@ class Window(Adw.ApplicationWindow):
             store = self.stores[tab]
             store.splice(0, store.get_n_items(), [ItemObj(i) for i in by_tab[tab]])
             self.pages[tab].set_title(f"{TAB_TITLES[tab]} ({len(by_tab[tab])})")
+        self.pages["leftovers"].set_visible(bool(by_tab["leftovers"]))  # the usual four tabs unless something was left behind
         try:
             when = datetime.fromisoformat(inv.scanned_at).strftime("%H:%M")
         except ValueError:
@@ -357,7 +361,7 @@ class Window(Adw.ApplicationWindow):
 
     def run_search(self) -> None:
         query = self.entry.get_text().strip()
-        narrowed = len(self.filter_tabs) < len(TABS) or len(self.filter_sources) < len(SOURCE_LABELS) or self.only_unused
+        narrowed = self.filter_tabs != set(DEFAULT_SEARCH_TABS) or len(self.filter_sources) < len(SOURCE_LABELS) or self.only_unused
         if not query and not narrowed:
             self.main_stack.set_visible_child_name("browse")
             self.switcher.set_sensitive(True)
@@ -403,12 +407,19 @@ class Window(Adw.ApplicationWindow):
         row("Installed with", SOURCE_LABELS[item.source])
         if item.version:
             row("Version", item.version)
-        if item.data_size:
+        leftover = item.tab == "leftovers"
+        if leftover:
+            pass  # a shortcut has no size worth showing
+        elif item.data_size:
             row("Size", f"{human_size(item.total_size)}  (program {human_size(item.size)} + your data {human_size(item.data_size)})")
         else:
             row("Size", human_size(item.size))
         path = item.location or (managers.main_path(item) if item.source in NATIVE_SOURCES else "")
-        if path:
+        if leftover:
+            why = "an empty or unrelated folder, not a program" if item.extra.get("leftover") == "folder" else "no longer there"
+            row("Points to", f"{path or 'a program'}  ({why})")
+            path = item.desktop_file  # "Copy path" and "Show in Files" are about the shortcut, the only thing here that exists
+        elif path:
             row("Location", path)
         elif item.source in NATIVE_SOURCES:
             row("Location", "Managed by the system package manager")
@@ -417,7 +428,7 @@ class Window(Adw.ApplicationWindow):
         if item.package and item.package != item.name:
             row("Technical name", item.package)
         if item.desktop_file:
-            row("Menu entry", item.desktop_file)
+            row("Shortcut file" if leftover else "Menu entry", item.desktop_file)
         data = item.extra.get("data", [])
         if data:
             lines = [f"{d['path']}  ({human_size(d['size']) if d['size'] else 'measuring…'})" for d in data]
@@ -430,7 +441,10 @@ class Window(Adw.ApplicationWindow):
             row("Needed by", "No installed app needs this directly")
         if item.unused:
             row("Status", "Nothing needs this, so it is safe to remove.")
-        if item.source in ("manual", "appimage"):
+        if leftover:
+            row("Heads-up", "This is not an installed app, only a shortcut that was left behind. "
+                "Removing it deletes just the shortcut; the folder it points to is not touched.")
+        elif item.source in ("manual", "appimage"):
             row("Heads-up", "Installed by hand, so there is no official list of its files. "
                 "Uninstalling shows our best guess of what belongs to it and asks before deleting.")
         if item.tab == "system":
@@ -444,6 +458,7 @@ class Window(Adw.ApplicationWindow):
         self.show_btn.set_visible(bool(path))
         self.data_btn.set_visible(bool(item.extra.get("data")))  # where the app keeps its files in your home folder
         self.remove_btn.set_visible(item.tab != "system")  # system items are read-only, but still show where they live
+        self.remove_btn.set_label("Remove shortcut…" if leftover else "Uninstall…")
         self.split.set_show_sidebar(True)
 
     # ---------- uninstall
@@ -518,12 +533,14 @@ class Window(Adw.ApplicationWindow):
             self._uninstall_message(f"{item.name} cannot be uninstalled from here", analysis.blocked)
             return
 
-        dialog = Adw.Dialog(title=f"Uninstall {item.name}?", content_width=680)
+        leftover = item.tab == "leftovers"
+        verb = "Remove" if leftover else "Uninstall"
+        dialog = Adw.Dialog(title=f"Remove the {item.name} shortcut?" if leftover else f"Uninstall {item.name}?", content_width=680)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=14, margin_bottom=14, margin_start=18, margin_end=18)
         partial = Gtk.CheckButton(
             label="Keep the app installed and only delete its data", visible=item.source in (*NATIVE_SOURCES, "flatpak", "snap") and bool(analysis.files)
         )
-        keep = Gtk.CheckButton(label="Keep my settings and data", active=True)
+        keep = Gtk.CheckButton(label="Keep my settings and data", active=True, visible=not leftover)
         cleanup_total = sum(r.size for r in analysis.cleanup)
         noun = "runtimes" if item.source == "flatpak" else "libraries"
         unused = Gtk.CheckButton(
@@ -537,7 +554,7 @@ class Window(Adw.ApplicationWindow):
         freed = Gtk.Label(xalign=0, hexpand=True)
         freed.add_css_class("heading")
         cancel = Gtk.Button(label="Cancel")
-        go = Gtk.Button(label="Uninstall")
+        go = Gtk.Button(label=f"{verb} shortcut" if leftover else verb)
         go.add_css_class("destructive-action")
         bar = Gtk.Box(spacing=8, margin_top=10, margin_bottom=10, margin_start=18, margin_end=18)
         for w in (freed, cancel, go):
@@ -561,7 +578,7 @@ class Window(Adw.ApplicationWindow):
             only_data = partial.get_active()
             keep.set_sensitive(not only_data)
             unused.set_sensitive(not only_data)
-            go.set_label("Delete data" if only_data else "Uninstall")
+            go.set_label("Delete data" if only_data else f"{verb} shortcut" if leftover else verb)
             plan = analysis.plan(keep_data=keep.get_active(), remove_unused=unused.get_active(), keep_app=only_data)
             current["plan"] = plan
             while (child := details.get_first_child()) is not None:

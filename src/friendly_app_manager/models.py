@@ -5,14 +5,18 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 
 # The four top-level tabs, in display order.
-TABS = ("apps", "cli", "libraries", "system")
+TABS = ("apps", "cli", "libraries", "system", "leftovers")
 
 TAB_TITLES = {
     "apps": "Apps",
     "cli": "Command-line tools",
     "libraries": "Libraries",
     "system": "System",
+    "leftovers": "Leftover shortcuts",
 }
+
+# Search looks here unless asked otherwise. A leftover shortcut is not an app, so it must not turn up next to the real one.
+DEFAULT_SEARCH_TABS = tuple(t for t in TABS if t != "leftovers")
 
 # Where an item came from. Shown to the user as a small badge.
 SOURCE_LABELS = {

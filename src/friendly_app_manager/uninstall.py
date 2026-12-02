@@ -145,6 +145,14 @@ class Analysis:
                 warnings.append("Snap keeps a backup of the app's data for about a month. You can restore it later.")
             else:
                 warnings.append("The app's saved data is deleted right away, with no backup.")
+        elif item.tab == "leftovers":
+            plan.method = "files"
+            plan.files = list(self.files)
+            plan.selected = tracking.default_selected(self.files, keep_data, include_guesses)
+            warnings.append(
+                "This only removes the shortcut. The program it pointed to is already gone, and nothing else is touched. "
+                "A shortcut in your home folder is moved to the Trash first."
+            )
         else:  # manual and AppImage: we remove the files we tracked
             plan.method = "files"
             plan.files = list(self.files)
@@ -268,6 +276,11 @@ def analyze(
             a.files = tracking.sandbox_data(item, h, sizes=False)
             for f in a.files:
                 f.size = a.data_size
+    elif item.tab == "leftovers":
+        # Only the shortcut file. Where it points is gone or is a folder we know nothing about, so it is never searched or touched.
+        launcher = item.desktop_file
+        size = os.lstat(launcher).st_size if os.path.lexists(launcher) else 0
+        a.files = [tracking.TrackedFile(launcher, "certain", "shortcut", "The shortcut file itself", size)]
     else:
         a.files = tracking.track(item, h, owns)
         target = tracking.launcher_target(item)

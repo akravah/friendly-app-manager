@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from .models import SOURCE_LABELS, Item
+from .models import DEFAULT_SEARCH_TABS, SOURCE_LABELS, Item
 
 
 def _score(item: Item, tokens: list[str]) -> int:
@@ -33,13 +33,15 @@ def search(
     tabs: Iterable[str] | None = None,
     sources: Iterable[str] | None = None,
 ) -> list[Item]:
-    """Filter by tab/source, then rank by query. With no query, sort by name."""
-    tab_set = set(tabs) if tabs else None
+    """Filter by tab/source, then rank by query. With no query, sort by name.
+
+    With no tabs given, leftover shortcuts are left out: they are not software, and the real app is what people look for."""
+    tab_set = set(tabs) if tabs else set(DEFAULT_SEARCH_TABS)
     source_set = set(sources) if sources else None
     pool = [
         i
         for i in items
-        if (tab_set is None or i.tab in tab_set) and (source_set is None or i.source in source_set)
+        if i.tab in tab_set and (source_set is None or i.source in source_set)
     ]
     tokens = query.lower().split()
     if not tokens:

@@ -66,7 +66,11 @@ def _cmd_show(args) -> int:
 
 def _resolve(inv: cache.Inventory, query: str, allow_partial: bool) -> list:
     """An exact id, package or name wins; otherwise a search, which only counts if it finds exactly one."""
-    exact = [i for i in inv.items if i.id == query or i.package == query or i.name.lower() == query.lower()]
+    # Leftover shortcuts are only reachable by their exact id, so "telegram" is never ambiguous with a dead launcher.
+    exact = [
+        i for i in inv.items
+        if i.id == query or (i.tab != "leftovers" and (i.package == query or i.name.lower() == query.lower()))
+    ]
     if exact or not allow_partial:
         return exact
     return search(inv.items, query)
@@ -94,6 +98,8 @@ def _cmd_uninstall(args) -> int:
 
     if args.data_only and plan.method == "files":
         print(f"\nOnly the data of {item.name} will be deleted. The app stays installed.")
+    elif item.tab == "leftovers":
+        print(f"\nThe leftover {item.name} shortcut will be removed. The program it pointed to is not touched.")
     else:
         print(f"\n{item.name} ({SOURCE_LABELS[item.source]}) will be uninstalled.")
     for related in plan.also_removes:

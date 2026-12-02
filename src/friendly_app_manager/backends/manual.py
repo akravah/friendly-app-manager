@@ -61,6 +61,32 @@ def app_made_launchers(owned: Owned, launcher_dir: Path | None = None) -> dict[s
     return found
 
 
+def _leftover_reason(entry: desktop.DesktopEntry, target: str) -> str:
+    """"" for a working launcher; otherwise why it is a leftover: missing | folder."""
+    if target and os.path.isdir(target):
+        return "folder"  # a folder passes for "executable", but it is not a program
+    if target and not os.path.isfile(target):
+        return "missing"
+    if entry.broken:
+        return "missing"  # its TryExec program is not there, whatever Exec says
+    return ""
+
+
+def leftover_item(path: str, entry: desktop.DesktopEntry, target: str, why: str) -> Item:
+    """A menu shortcut whose program is gone. Listed apart from the apps so it cannot be mistaken for one."""
+    return Item(
+        id=f"manual:{path}",
+        name=entry.name,
+        tab="leftovers",
+        source="manual",
+        summary="A shortcut to a program that is no longer there",
+        icon=entry.icon,
+        desktop_file=path,
+        location=target,  # where the shortcut points, not something we would ever delete
+        extra={"leftover": why},
+    )
+
+
 def scan(owned: Owned, launcher_dirs=None) -> list[Item]:
     langs = desktop.current_langs()
     items = []
@@ -83,14 +109,16 @@ def scan(owned: Owned, launcher_dirs=None) -> list[Item]:
                 continue
             seen.add(real)
             entry = desktop.parse(spath, langs)
-            if not entry or not entry.visible:
+            if not entry or not (entry.visible or entry.broken):
                 continue
             exec_lower = entry.exec.lower()
             if "flatpak" in exec_lower.split() or ".appimage" in exec_lower or "/snap/" in exec_lower:
                 continue  # other backends own these
             target = desktop.exec_target(entry.exec)
-            if target and not os.path.isfile(target):
-                continue  # the program is gone, or the path is a folder: a leftover launcher, not an installed app
+            why = _leftover_reason(entry, target)
+            if why:
+                items.append(leftover_item(spath, entry, target, why))
+                continue
             if target and _is_package_owned(target, owned):
                 continue  # just a custom shortcut to an installed package
             items.append(

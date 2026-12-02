@@ -89,7 +89,7 @@ def test_manual_detection(tmp_path):
     assert items[0].source == "manual"
 
 
-def test_leftover_launchers_are_not_listed_as_apps(tmp_path):
+def leftover_launchers(tmp_path):
     """Telegram left a launcher whose "program" is now an empty folder (its download folder). That is not an install."""
     apps = tmp_path / "apps"
     apps.mkdir()
@@ -104,6 +104,62 @@ def test_leftover_launchers_are_not_listed_as_apps(tmp_path):
     (apps / "gone-tryexec.desktop").write_text(
         f"[Desktop Entry]\nType=Application\nName=Gone too\nTryExec={tmp_path}/deleted/app\nExec=/bin/true\n"
     )
-    assert manual.scan(Owned(set(), set()), launcher_dirs=[apps]) == []
+    (apps / "hidden-and-gone.desktop").write_text(  # menus never showed this one, so it is not our business
+        f"[Desktop Entry]\nType=Application\nName=Hidden\nNoDisplay=true\nExec={tmp_path}/deleted/app\n"
+    )
+    return apps, folder
+
+
+def test_leftover_launchers_are_listed_apart_from_the_apps(tmp_path):
+    apps, folder = leftover_launchers(tmp_path)
+    items = {i.name: i for i in manual.scan(Owned(set(), set()), launcher_dirs=[apps])}
+    assert set(items) == {"Telegram", "Gone", "Gone too"}
+    assert all(i.tab == "leftovers" and i.source == "manual" for i in items.values())
+    assert items["Telegram"].extra["leftover"] == "folder" and items["Telegram"].location == str(folder)
+    assert items["Gone"].extra["leftover"] == "missing" and items["Gone too"].extra["leftover"] == "missing"
     assert desktop.parse(str(apps / "folder.desktop")).visible is False
-    assert desktop.parse(str(apps / "gone-tryexec.desktop")).visible is False
+    assert desktop.parse(str(apps / "gone-tryexec.desktop")).broken is True
+    assert desktop.parse(str(apps / "hidden-and-gone.desktop")).broken is False
+
+
+def test_leftovers_never_pose_as_the_real_app_in_search_or_the_command_line(tmp_path):
+    from friendly_app_manager import cli, search
+    from friendly_app_manager.cache import Inventory
+    from friendly_app_manager.models import Item
+
+    apps, _ = leftover_launchers(tmp_path)
+    leftover = next(i for i in manual.scan(Owned(set(), set()), launcher_dirs=[apps]) if i.name == "Telegram")
+    real = Item(id="flatpak:org.telegram.desktop", name="Telegram", tab="apps", source="flatpak", package="org.telegram.desktop")
+    items = [leftover, real]
+    assert search.search(items, "telegram") == [real]  # the default search leaves leftovers out
+    assert search.search(items, "telegram", tabs=["leftovers"]) == [leftover]  # but they can be asked for
+    inv = Inventory(items=items, scanned_at="now")
+    assert cli._resolve(inv, "telegram", allow_partial=False) == [real]
+    assert cli._resolve(inv, "Telegram", allow_partial=True) == [real]
+    assert cli._resolve(inv, leftover.id, allow_partial=False) == [leftover]  # reachable by its exact id
+
+
+def test_removing_a_leftover_deletes_only_the_shortcut(tmp_path):
+    from friendly_app_manager import uninstall
+    from friendly_app_manager.cache import Inventory
+
+    home = tmp_path / "home"
+    shortcuts = home / ".local/share/applications"
+    shortcuts.mkdir(parents=True)
+    folder = home / "Downloads/Telegram/Telegram"
+    folder.mkdir(parents=True)
+    (folder / "photo.jpg").write_text("a download the user wants to keep")
+    launcher = shortcuts / "org.telegram.desktop._abc.desktop"
+    launcher.write_text(f"[Desktop Entry]\nType=Application\nName=Telegram\nTryExec={folder}\nExec={folder} -- %U\n")
+
+    leftover = manual.scan(Owned(set(), set()), launcher_dirs=[shortcuts])[0]
+    analysis = uninstall.analyze(leftover, Inventory(items=[leftover], scanned_at="now"), home=str(home), owns=lambda p: False)
+    assert not analysis.blocked
+    plan = analysis.plan()
+    assert [f.path for f in plan.files] == [str(launcher)] and plan.selected == {str(launcher)}
+    assert plan.steps == []  # no package manager is involved
+
+    result = uninstall.execute(plan, home=str(home), owns=lambda p: False, use_trash=False)
+    assert result.ok, result.message
+    assert not launcher.exists()
+    assert (folder / "photo.jpg").read_text() == "a download the user wants to keep"  # what it pointed to is untouched

@@ -18,7 +18,7 @@ Built for people switching from Windows. Licensed GPL-3.0-or-later. Forks and co
 | The problem on Linux | What Friendly App Manager does |
 |---|---|
 | There is no single place that lists everything installed. Software centres show one source; the rest is invisible. | One list for system packages (apt, dnf, zypper, pacman), Flatpak, Snap, AppImage **and apps installed by hand** (tarballs, vendor installers). |
-| Package managers show thousands of entries: apps mixed with libraries and system files. | Four tabs: **Apps**, **Command-line tools**, **Libraries**, **System**. Most people only ever need the first. |
+| Package managers show thousands of entries: apps mixed with libraries and system files. | Four tabs: **Apps**, **Command-line tools**, **Libraries**, **System**. Most people only ever need the first. A fifth, **Leftover shortcuts**, appears only if menu shortcuts were left behind by apps deleted by hand; they are kept out of search and the Apps list, and removing one deletes only the shortcut. |
 | Apps appear under package names ("steam-installer") or as tiny stubs. Steam shows as 129 KB while 13 GB sits in your home folder. | Apps use the name in their own menu entry ("Steam"), and their size **includes their data**: "13.3 GB (program 129 KB + your data 13.3 GB)". |
 | You can't tell where an app lives or what files it keeps. | Every item shows its path, with *Copy path* and *Show in Files*, and apps list their data folders (*Show my data*). |
 | Removing an app leaves its libraries behind, and removing a library can break other apps. | Libraries show which apps **need** them, and which are **unused**. Needed libraries are locked. Uninstalling an app can offer to remove the libraries that become unused. |

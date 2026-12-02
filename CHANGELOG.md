@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- **Leftover shortcuts.** A menu shortcut whose program is gone (or is just a folder) is no longer listed as an app. It appears in a separate
+  "Leftover shortcuts" tab, shown only when there is something to show, and is left out of search and of the command line's name matching
+  (`friendly-app-manager list --tab leftovers`; remove one by its exact id). Removing one deletes only the shortcut file.
+- Fixed: a stale shortcut (Telegram's, pointing at an empty download folder) showed up as a second "Telegram" next to the real app.
+- Launchers whose `TryExec` program is missing are treated as hidden, as desktop menus do.
+
 ## 0.5.0
 - Fedora, RHEL-family (AlmaLinux, Rocky, CentOS) and openSUSE support (`dnf`, `zypper`), and Arch family support (`pacman`): the full inventory,
   Libraries and System tabs, "unused", and uninstall, as on Debian.

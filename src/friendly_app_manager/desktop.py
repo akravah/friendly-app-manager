@@ -18,6 +18,7 @@ class DesktopEntry:
     icon: str
     exec: str
     visible: bool  # would a desktop menu show it?
+    broken: bool = False  # it would be shown, but the program it starts is gone
 
 
 def current_langs() -> list[str]:
@@ -66,7 +67,8 @@ def parse(path: str, langs=()) -> DesktopEntry | None:
         visible = False
 
     try_exec = section.get("TryExec", "").strip()
-    if visible and try_exec and not _runnable(try_exec):
+    broken = bool(visible and try_exec and not _runnable(try_exec))
+    if broken:
         visible = False  # the spec says a launcher whose program is gone is not shown; menus hide it too
 
     name = _localized(section, "Name", langs)
@@ -79,6 +81,7 @@ def parse(path: str, langs=()) -> DesktopEntry | None:
         icon=section.get("Icon", ""),
         exec=section.get("Exec", ""),
         visible=visible,
+        broken=broken,
     )
 
 
