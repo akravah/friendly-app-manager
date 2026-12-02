@@ -89,6 +89,8 @@ def scan(owned: Owned, launcher_dirs=None) -> list[Item]:
             if "flatpak" in exec_lower.split() or ".appimage" in exec_lower or "/snap/" in exec_lower:
                 continue  # other backends own these
             target = desktop.exec_target(entry.exec)
+            if target and not os.path.isfile(target):
+                continue  # the program is gone, or the path is a folder: a leftover launcher, not an installed app
             if target and _is_package_owned(target, owned):
                 continue  # just a custom shortcut to an installed package
             items.append(

@@ -1,3 +1,4 @@
+from friendly_app_manager import desktop
 from friendly_app_manager.backends import appimage, flatpak, manual, snap
 from friendly_app_manager.backends.apt import Owned
 
@@ -69,9 +70,11 @@ def test_appimage_magic_check_rejects_renamed_files(tmp_path):
 def test_manual_detection(tmp_path):
     apps = tmp_path / "apps"
     apps.mkdir()
-    (apps / "eclipse.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Eclipse\nExec=/opt/eclipse/eclipse %U\n"
-    )
+    program = tmp_path / "opt" / "eclipse" / "eclipse"
+    program.parent.mkdir(parents=True)
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    (apps / "eclipse.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Eclipse\nExec={program} %U\n")
     (apps / "chrome-abc-Default.desktop").write_text(
         "[Desktop Entry]\nType=Application\nName=Web App\nExec=/opt/google/chrome --app=x\n"
     )
@@ -82,5 +85,25 @@ def test_manual_detection(tmp_path):
     owned = Owned(desktop_files={str(apps / "owned.desktop")}, bin_files={"/usr/bin/vlc"})
     items = manual.scan(owned, launcher_dirs=[apps])
     assert [i.name for i in items] == ["Eclipse"]
-    assert items[0].location == "/opt/eclipse"
+    assert items[0].location == str(program.parent)
     assert items[0].source == "manual"
+
+
+def test_leftover_launchers_are_not_listed_as_apps(tmp_path):
+    """Telegram left a launcher whose "program" is now an empty folder (its download folder). That is not an install."""
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    folder = tmp_path / "Downloads" / "Telegram" / "Telegram"
+    folder.mkdir(parents=True)  # a folder has the execute bit too
+    (apps / "folder.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Telegram\nTryExec={folder}\nExec={folder} -- %U\n"
+    )
+    (apps / "gone.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Gone\nExec={tmp_path}/deleted/app\n"
+    )
+    (apps / "gone-tryexec.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Gone too\nTryExec={tmp_path}/deleted/app\nExec=/bin/true\n"
+    )
+    assert manual.scan(Owned(set(), set()), launcher_dirs=[apps]) == []
+    assert desktop.parse(str(apps / "folder.desktop")).visible is False
+    assert desktop.parse(str(apps / "gone-tryexec.desktop")).visible is False

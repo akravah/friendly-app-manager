@@ -40,6 +40,12 @@ def _truthy(value: str) -> bool:
     return value.strip().lower() == "true"
 
 
+def _runnable(program: str) -> bool:
+    """A program file you could start. A folder is not one, even though it has the "execute" bit."""
+    path = program if os.path.isabs(program) else shutil.which(program)
+    return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
 def parse(path: str, langs=()) -> DesktopEntry | None:
     cp = configparser.RawConfigParser(delimiters=("=",), strict=False)
     cp.optionxform = str  # keys are case-sensitive
@@ -58,6 +64,10 @@ def parse(path: str, langs=()) -> DesktopEntry | None:
     desktops = {x for x in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":") if x}
     if visible and only_show_in and desktops and not only_show_in & desktops:
         visible = False
+
+    try_exec = section.get("TryExec", "").strip()
+    if visible and try_exec and not _runnable(try_exec):
+        visible = False  # the spec says a launcher whose program is gone is not shown; menus hide it too
 
     name = _localized(section, "Name", langs)
     if not name:

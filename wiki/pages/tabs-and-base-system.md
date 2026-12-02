@@ -27,4 +27,4 @@ A library with a non-empty "used by" is locked in the uninstall dialog.
 dnf `--unneeded`, zypper `--unneeded`). The app never decides this on its own.
 
 **Names.** Package apps are shown under their launcher's name ("Telegram", not `telegram-desktop`).
-Two Telegrams in a list can be two real installs.
+Two entries with the same name are not necessarily two installs: see the leftover launchers in [tracking levels](tracking-levels.md).
