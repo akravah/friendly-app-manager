@@ -79,10 +79,12 @@ def test_manual_detection(tmp_path):
         "[Desktop Entry]\nType=Application\nName=Web App\nExec=/opt/google/chrome --app=x\n"
     )
     (apps / "owned.desktop").write_text("[Desktop Entry]\nType=Application\nName=Owned\nExec=/usr/bin/owned\n")
-    (apps / "shortcut.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=My shortcut\nExec=/usr/bin/vlc\n"
-    )
-    owned = Owned(desktop_files={str(apps / "owned.desktop")}, bin_files={"/usr/bin/vlc"})
+    vlc = tmp_path / "usr" / "bin" / "vlc"  # a program a package installed (a real file, so this test does not depend on the machine)
+    vlc.parent.mkdir(parents=True)
+    vlc.write_text("#!/bin/sh\n")
+    vlc.chmod(0o755)
+    (apps / "shortcut.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=My shortcut\nExec={vlc}\n")
+    owned = Owned(desktop_files={str(apps / "owned.desktop")}, bin_files={str(vlc)})
     items = manual.scan(owned, launcher_dirs=[apps])
     assert [i.name for i in items] == ["Eclipse"]
     assert items[0].location == str(program.parent)
